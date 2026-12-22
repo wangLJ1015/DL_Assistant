@@ -48,8 +48,8 @@ export function buildWorkUrl(site: unknown, id: string): DlsiteNavUrl {
   return `https://www.dlsite.com/${normalizeSite(site)}/work/=/product_id/${id}.html` as DlsiteNavUrl;
 }
 
-// 分站名稱可能含一個連字號（girls-pro、bl-drama…），v0.7 規格的 `^/[a-z]+/` 比對不到，這裡放寬成 `[a-z]+(-[a-z]+)?`。
-const WORK_PATH_RE = /^\/[a-z]+(?:-[a-z]+)?\/(?:work|announce)\/=\/product_id\/([A-Z]{2}\d{6,8})(?:\.html)?(?:\/|$)/;
+// 分站名稱可能含連字號：girls-pro、bl-drama；手機版再加 -touch（home-touch、girls-pro-touch，2026-12-22 實測），所以最多兩個。
+const WORK_PATH_RE = /^\/[a-z]+(?:-[a-z]+){0,2}\/(?:work|announce)\/=\/product_id\/([A-Z]{2}\d{6,8})(?:\.html)?(?:\/|$)/;
 
 /** 從網址取作品編號（F1、F13）。只處理 https://www.dlsite.com 的作品頁，其他網址回傳 undefined。 */
 export function workIdFromUrl(url: string): string | undefined {
@@ -64,6 +64,12 @@ export function workIdFromUrl(url: string): string | undefined {
   const m = WORK_PATH_RE.exec(u.pathname);
   const id = m?.[1];
   return isWorkId(id) ? id : undefined;
+}
+
+/** `lookup.html?id=…` 的作品編號（§7.1）：`id` 只能出現一次，而且要通過 isWorkId()。 */
+export function workIdFromSearch(search: string): string | undefined {
+  const ids = new URLSearchParams(search).getAll('id');
+  return ids.length === 1 && isWorkId(ids[0]) ? ids[0] : undefined;
 }
 
 /**

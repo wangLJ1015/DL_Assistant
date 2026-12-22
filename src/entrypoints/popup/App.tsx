@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { NavLink } from '../../components/NavLink';
+import { LookupPanel, useIsTracked } from '../../components/LookupPanel';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
-import { isWorkId } from '../../lib/ids';
-import type { ExtMessage, WriteReply } from '../../lib/messages';
+import { isWorkId, workIdFromUrl } from '../../lib/ids';
+import type { ExtMessage } from '../../lib/messages';
 import {
   NOT_FOUND_SUGGEST_REMOVE,
   type HistoryRecord,
@@ -16,6 +17,7 @@ import {
 import { isOnSale } from '../../lib/rules';
 import { jstDate, localDate, nowIso } from '../../lib/dates';
 import { extPageUrl, openTab } from '../../lib/nav';
+import { reasonText, send } from '../../lib/ext-client';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
 import { summarizeLowest } from '../../lib/history';
 import { readDailyAutoAdd, readItems, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
@@ -84,34 +86,6 @@ function useTrackedData(): { data: Data | null; dbOutdated: boolean } {
   return { data, dbOutdated };
 }
 
-async function send(msg: ExtMessage): Promise<WriteReply> {
-  try {
-    const reply = (await browser.runtime.sendMessage(msg)) as WriteReply | undefined;
-    return reply ?? { ok: false, reason: 'noReply' };
-  } catch {
-    return { ok: false, reason: 'failed' };
-  }
-}
-
-const REASON_TEXT: Record<string, string> = {
-  limit: '追蹤清單已達 1,000 件上限',
-  invalidId: '作品編號格式不正確',
-  noReply: '背景程式沒有回應，請稍後再試',
-  failed: '操作失敗，請稍後再試',
-  network: '連不上 DLsite，請稍後再試',
-  tooLarge: 'DLsite 回應異常',
-  unparsable: 'DLsite 回應異常',
-  notObject: 'DLsite 回應異常',
-  invalidData: 'DLsite 回傳的資料格式不符',
-  cooldown: '10 分鐘內已經重新查價過，請稍後再試',
-  queued: '已排入查價佇列，稍後會自動查價',
-  backoff: 'DLsite 暫時無法連線，稍後會自動重試',
-  notTracked: '這個作品不在追蹤清單裡',
-  paused: '這個作品已暫停追蹤',
-};
-const reasonText = (reason: string) =>
-  REASON_TEXT[reason] ?? (/^http\d+$/.test(reason) ? `DLsite 回應錯誤（${reason.slice(4)}）` : REASON_TEXT.failed);
-
 /** setAccessLevel 失敗時顯示警告（§4.2）。 */
 function useStorageLockFailed(): boolean {
   const [failed, setFailed] = useState(false);
@@ -153,6 +127,35 @@ function LowestCell({ id, data }: { id: string; data: Data }) {
   );
 }
 
+/** 目前分頁是 DLsite 作品頁時的作品編號（有 www.dlsite.com 的 host permission，所以讀得到分頁網址；其他網站讀不到）。 */
+function useActiveWorkId(): string | undefined {
+  const [id, setId] = useState<string>();
+  useEffect(() => {
+    browser.tabs.query({ active: true, currentWindow: true }).then(
+      ([tab]) => setId(tab?.url === undefined ? undefined : workIdFromUrl(tab.url)),
+      () => undefined,
+    );
+  }, []);
+  return id;
+}
+
+/** F12：popup 的「查詢這個作品」。已經在追蹤清單裡的作品，下面的清單就看得到。 */
+function ActiveWork({ id }: { id: string }) {
+  const tracked = useIsTracked(id);
+  // 查詢後按「加入追蹤」時不要把結果收起來：只在打開 popup 時就已經追蹤的才不顯示
+  const [hidden, setHidden] = useState<boolean>();
+  if (hidden === undefined && tracked !== undefined) setHidden(tracked);
+  if (hidden !== false) return null;
+  return (
+    <section className="mb-3 rounded border border-gray-200 p-2" aria-label="目前分頁的作品" data-testid="active-work">
+      <h2 className="mb-1 text-xs text-gray-500">
+        目前分頁的作品 <span className="font-mono">{id}</span>
+      </h2>
+      <LookupPanel key={id} id={id} />
+    </section>
+  );
+}
+
 /** DLWatcher 開關與說明（§3.3），被自動暫停時顯示重新開啟（§3.6）。 */
 function DlwatcherSettings({ settings, onError }: { settings: Settings; onError: (reason: string) => void }) {
   const [busy, setBusy] = useState(false);
@@ -191,6 +194,19 @@ function DlwatcherSettings({ settings, onError }: { settings: Settings; onError:
           <span className="block text-gray-500">
             只有你按「查史低」或作品在追蹤清單裡時，才會把作品編號送給 DLWatcher。關閉後只用自己的查價紀錄。
           </span>
+        </span>
+      </label>
+      <label className="mt-2 flex items-start gap-2 text-xs">
+        <input
+          type="checkbox"
+          data-testid="show-badge"
+          checked={settings.showBadge}
+          disabled={busy}
+          onChange={(e) => void run({ type: 'setSettings', partial: { showBadge: e.target.checked } })}
+        />
+        <span>
+          在 DLsite 作品頁顯示史低徽章與「查史低」按鈕
+          <span className="block text-gray-500">重新整理作品頁後生效。徽章只用本機資料，按「查史低」才會連線查詢。</span>
         </span>
       </label>
     </details>
@@ -251,6 +267,7 @@ export function App() {
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const [checkErrors, setCheckErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const lockFailed = useStorageLockFailed();
+  const activeWorkId = useActiveWorkId();
 
   const add = useCallback(async () => {
     const id = input.trim().toUpperCase();
@@ -310,6 +327,7 @@ export function App() {
           這個 Chrome 版本無法限制網頁程式讀取擴充功能的資料。請更新 Chrome。
         </p>
       )}
+      {activeWorkId && <ActiveWork id={activeWorkId} />}
       <div className="flex gap-2">
         <input
           className="flex-1 rounded border border-gray-300 px-2 py-1 font-mono"

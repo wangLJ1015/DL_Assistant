@@ -1,6 +1,6 @@
 # DL_Assistant 專案規格書
 
-> 版本：v0.18（草案，M5 儀表板）　日期：2026-12-22
+> 版本：v0.20（草案，依 M6 審查修正）　日期：2026-12-22
 > 一句話說明：Chrome 擴充功能。把 DLsite 加入購物車的作品自動列入追蹤，定時查價、顯示史低與價格走勢，出現優惠時跳出通知；也能隨時查任一作品的史低，並依你手上的優惠券算出最划算的買法。
 >
 > 變更紀錄見 [CHANGELOG.md](CHANGELOG.md)。規格分成四個檔案，章節編號跨檔案沿用：
@@ -77,9 +77,12 @@
 - DLWatcher 每個作品 23 小時內最多請求一次（對方回傳 `Cache-Control: max-age=86400`），請求之間間隔至少 2 秒。每件作品最近一次請求 DLWatcher 的時間存在 `chrome.storage.local` 的 `dlwatcherLastRequest`（只存編號與時間），追蹤查價與臨時查詢都先檢查它，瀏覽器重開也不會在 23 小時內重複請求。（v0.14：原本是 24 小時。定時查價每 6 或 24 小時一輪，一件作品在一輪裡可能晚幾十分鐘才輪到，用 24 小時的話下一輪會差一點點而被跳過，實際變成 30～48 小時才更新一次；留 1 小時的餘裕。請求時間記「送出的時候」。）
 - 商品 API 與 DLWatcher **只由 background 呼叫**，頻率限制、退避與快取才能集中管理（§3.4）。
 - 不自訂 User-Agent（瀏覽器不允許 fetch 改這個標頭，也不值得為此多要權限）。用頻率限制與快取節制流量。
+- 間隔以**實際送出**的時間計算：前一個請求晚了幾十毫秒才送出時，下一個也跟著往後延（v0.20）。
 - 遇到 HTTP 429 或 5xx（以及商品 API 整批被 4xx 拒絕，§4.1）就用指數退避：依次在 1 分、2 分、4 分後重試，三次重試都失敗（連續第 4 次失敗）就暫停該來源 6 小時；成功一次就清掉。退避狀態存在 `chrome.storage.local`，service worker 重啟後還記得（§4.1）。（v0.13 寫「連續失敗 3 次就暫停」，4 分鐘那一步永遠用不到，v0.14 改成上面的說法。）
-- 連不上（離線、逾時、DNS 失敗、轉址）不計入上面的退避、也不會暫停來源（離線不代表對方有問題，計入的話斷網幾分鐘就會停 6 小時），但重試間隔隨連續次數加倍：1 分、2 分、4 分……最長 1 小時，對方有任何回應就歸零（`backoff.*.networkFailures`）。每個請求連同讀取回應最多等 30 秒（`apiGet` 的 `AbortSignal.timeout`），逾時當作連不上。
-- `dlwatcherLastRequest` 在對方有回應時記錄（含 404、驗證失敗、不通過合理性檢查），處理回應時自己這邊出錯（IndexedDB 寫入失敗等）也記錄；429、5xx、連不上不記錄，退避後要能重試。
+- 連不上（離線、逾時、DNS 失敗、轉址）不計入上面的退避、也不會暫停來源（離線不代表對方有問題，計入的話斷網幾分鐘就會停 6 小時），但重試間隔隨連續次數加倍：1 分、2 分、4 分……最長 1 小時，對方有任何回應就歸零（`backoff.*.networkFailures`）。
+- **同一波失敗只算一次**（v0.20，M6 審查）：臨時查詢可能好幾個請求同時在路上，一起收到 429 時只記一次失敗，否則連查 4 件就會暫停 6 小時。失敗之前就送出、之後才收到的回應，不論成功或失敗都不改變退避狀態。等時段的途中來源進入退避時，還沒送出的一律不送。
+- 每個請求連同讀取回應最多等 30 秒（`apiGet` 的 `AbortSignal.timeout`），逾時當作連不上。
+- `dlwatcherLastRequest` 在對方有回應時記錄（含 404、驗證失敗、不通過合理性檢查），處理回應時自己這邊出錯（IndexedDB 寫入失敗等）也記錄；429、5xx、連不上不記錄，退避後要能重試。因為收到回應才記錄，同一件作品「正在請求」的狀態另外記在 background 的記憶體裡：查價佇列與臨時查詢同時要查同一件時，後來的等前一個做完再判斷，不會請求兩次（v0.20）。
 
 ### 3.2 安全
 完整規則見 [docs/security.md](docs/security.md)（§3.2.1～§3.2.6）。摘要：
@@ -113,11 +116,17 @@
 
 ### 3.5 臨時查詢的資料處理
 - 臨時查史低（F12、F13）的結果只放在 `chrome.storage.session`（瀏覽器關閉就清空），快取 24 小時，**不寫進追蹤清單和查價紀錄**。
+- 唯一會留在 `chrome.storage.local` 的是 `dlwatcherLastRequest` 裡的作品編號與請求時間（§3.1 的 23 小時限制要跨瀏覽器重開）。每次寫入與每輪定時查價時刪掉超過 24 小時的，所以查過的編號最多留 24 小時再加一個查價週期（瀏覽器沒開的時間另計，v0.20）。
 - 作品頁徽章**不主動發任何網路請求**。已追蹤的作品，徽章只用本機資料（`snapshots`、`history`、`priceLog`）；未追蹤的作品，徽章只顯示「查史低」按鈕。
 - 只有你真的點擊「查史低」（`isTrusted`）時，content script 才送 `lookup {id}`，background 才查 DLsite 與 DLWatcher。
 - `chrome.storage.session` 維持預設存取層級（content script 讀不到），只有 background 讀寫；查詢結果由 background 回覆給 content script。
-- 快取存在 `chrome.storage.session` 的 `lookupCache`，形狀是 `Array<{ id, snapshot: PriceSnapshot, history: HistoryRecord | null, fetchedAt }>`（載入後放進 `Map`），最多保留 200 件，超過時刪掉最舊的（session 配額 10 MB）。
-- 使用者按「加入追蹤」時，才把快取結果轉存為正式資料。
+- 快取存在 `chrome.storage.session` 的 `lookupCache`，形狀是 `Array<{ id, work: { title, imageUrl, site }, snapshot: PriceSnapshot, history: HistoryRecord | null, historyNote?, fetchedAt }>`（載入後放進 `Map`），最多保留 200 件，超過時刪掉最舊的（session 配額 10 MB；真的超過配額時丟掉較舊的一半再試）。`work` 是顯示結果與轉存時要用的名稱、圖片、分站（v0.19）。
+- 沒有 DLWatcher 資料時照樣回覆現價，並用 `historyNote` 說明原因：`disabled`（使用者關閉或自動暫停）、`recent`（23 小時內請求過、但手上沒有資料：沒有這件作品、資料不能用、或已經不在，分不出是哪一種）、`notFound`（這次查詢收到 404，確定 DLWatcher 沒有這件作品）、`failed`（暫時查不到）。以前追蹤過的作品，查不到新的就用留在本機的 `history`（畫面標示取得時間）。
+- 查詢之後優惠已經截止的，快取的現價一定不對：重新查現價（DLWatcher 仍照 23 小時的規則）。
+- 已經在追蹤清單裡的作品，`lookup` 用本機資料回覆，不另外發請求；還沒有價格時照一般流程排進查價佇列，並和 `recheck` 共用 10 分鐘冷卻（§3.2.4；冷卻中用上一次的結果回覆，不再查。否則連按會一直累加 `notFoundCount`，很快就建議移除）。暫停中又沒有價格的回覆 `paused`，畫面說明恢復追蹤後才會查價（v0.20）。
+- 同一件作品同時被查兩次（連按、兩個分頁）時共用同一次查詢。
+- 作品加入追蹤時（**不論哪一種方式**：「加入追蹤」、popup 手動加入、按 DLsite 的加入購物車、購物車頁同步），才把快取結果轉存為正式資料：名稱、圖片、分站、快照、第一筆 `priceLog`、`history`，並建立通知的基準（`baselineAt` 用查詢當時的時間，不通知，§6.1 第 6 步）。查詢途中被加入追蹤的也一樣轉存（DLWatcher 的 23 小時額度已經用掉了；v0.19 漏了加入購物車與購物車頁同步，史低要隔天才會出現）。
+- 自己的 `priceLog` 最後一筆比查詢結果新時，只轉存 `history`，現價重新查。處理過的查詢結果就從快取刪掉。否則「查詢 → 追蹤 → 降價 → 24 小時內移除再加入」會蓋回降價前的價格，同一段優惠再通知一次（v0.20，M6 審查重現）。
 
 ### 3.6 容錯
 - DLsite 和 DLWatcher 都是非官方介面，隨時可能改版。任一來源壞掉時，其他功能要能繼續運作。
@@ -132,14 +141,14 @@
   - 令 `參考原價 = max(regularPrice, DLsite 給過的最大 officialPrice)`（原價可能調降過）：`lowest.price ≤ 參考原價`，而且 `lowest.price ≥ floor(參考原價 × 0.05)`。
   - 史低與每一筆最近特價的期間都要 `start ≤ end`、`start ≤ 現在 + 1 天`、`end ≤ 現在 + 400 天`。走勢點的 `x`、`y` 都在 0～1。（M3 實測：進行中的特價，`end` 是 DLWatcher 最後一次看到這個價格的時間，不是未來的結束時間，§5.2；上限照樣保留 400 天。）
   - 新的 `lowest.price` 比上次低超過 50%，而且自己的 `priceLog` 沒有看過差距 5% 以內的價格時，標示「DLWatcher 資料與自己的紀錄差異很大」。
-- 畫面同時顯示「DLWatcher 史低」與「自己紀錄的最低價」兩個數字，不只顯示合併後的值。
+- 畫面同時顯示「DLWatcher 史低」與「自己紀錄的最低價」兩個數字，不只顯示合併後的值。例外：作品頁的徽章（F8）空間只有約 186×104px，只顯示較低的那一個並標示來源，也不顯示「差異很大」；點徽章開啟的儀表板有完整資料（v0.20 註明）。
 - DLWatcher 連續 7 天對所有作品都失敗或都不通過檢查時，自動暫停 DLWatcher，並通知「DLWatcher 似乎已停止服務，已改用自己的紀錄」；要你手動重新開啟。做法：
   - 任何一件成功就清掉 `dlwatcherHealth`。
   - 失敗（驗證失敗、不通過檢查、429／5xx、其他 4xx，以及**商品 API 同時連得上時**的 DLWatcher 連不上）時記下 `lastFailureAt`；`allFailingSince` 沒有值、或距離上一次失敗超過 2 天（中間沒有請求，例如瀏覽器關著，不能算「連續」）就從現在重新起算。距離 `allFailingSince` 滿 7 天就設定 `Settings.dlwatcherAutoPausedAt` 並清空 DLWatcher 佇列。
   - 商品 API 也連不上（多半是自己離線）時，DLWatcher 連不上不算；網域失效或整站轉址（`redirect: 'error'` 會讓 fetch 失敗）時商品 API 照常，所以會算進去並在 7 天後自動暫停。
   - 404 與處理時自己這邊出錯不算成功也不算失敗（冷門或太新的作品本來就查不到）。popup 顯示暫停提示與「重新開啟」（`resumeDlwatcher`，M3）。
   - 系統通知（M4）：標題「DL_Assistant：DLWatcher 已暫停」，內文「DLWatcher 似乎已停止服務，已改用自己的紀錄。要重新開啟，請到擴充功能的 popup 按「重新開啟」。」。和 `Settings.dlwatcherAutoPausedAt` 同一次寫入 `recentNotifications`（`rules: ['dlwatcherPaused']`、`ids: []`），寫完才送（§4.2）；點擊只關掉通知，不開任何頁面。
-- 臨時查詢（F12、F13）的結果不寫進 `priceLog`。收到任何來源的 `track` 時，若 `lookupCache` 有這件作品而且未滿 24 小時，就用它寫第一筆 `priceLog` 與快照；否則照一般流程排進查價佇列。
+- 臨時查詢（F12、F13）的結果不寫進 `priceLog`。作品以任何方式加入追蹤時，若 `lookupCache` 有這件作品而且未滿 24 小時，就用它寫第一筆 `priceLog` 與快照（條件見 §3.5）；否則照一般流程排進查價佇列。
 - F10 匯出包含 `priceLog`，換電腦或重裝時可以帶走自己的紀錄。
 - DOM 選擇器集中在 `selectors.ts`，改版時只要改一處。
 
@@ -202,11 +211,11 @@ MV3 service worker 閒置 30 秒會被終止，記憶體裡的狀態會消失。
 - 每次喚醒最多處理 60 秒（處理途中又被叫到、再跑一次時沿用同一個期限，不重新計算），還有剩就把 `drain` alarm 設在下一次可以送請求的時間（至少 30 秒後）繼續；處理中的 `drain` alarm 見下方。service worker 被終止也能從 `nextIndex` 接著做。
 - 某一步處理時發生非預期的例外（IndexedDB 或 storage 寫入失敗等）：這一批（這一件）這一輪跳過，DLWatcher 照樣記下請求時間，不能讓 30 秒後的 `drain` alarm 重送同一個請求（v0.14，M3 審查重現了每 30 秒重送一次）。例外發生在處理步驟之外（例如讀不到佇列）時，`drain` alarm 改到 5 分鐘後。
 - 退避狀態（每個來源的連續失敗次數、暫停到何時）存在 `chrome.storage.local`。
-- 商品 API 整批回傳 4xx（429 以外）時，把這批拆成兩半各送一次，找出壞的編號：只有「一半成功、一半被拒絕」才證明是某個編號的問題，往被拒絕的那一半繼續拆，拆到剩一件就記成 `unavailable`（§5.3），成功的那一半照常寫回。兩半都被拒絕、一開始就只有一件、或多送的請求超過 16 個，都代表整批被擋（WAF、改版），整批照 429／5xx 退避，不把作品記成查不到。（M1 實測不存在的編號只會從回應裡消失、不會讓整批失敗，§10.3；唯一看過的 4xx 是 WAF 的 403。v0.13 對任何 4xx 都拆到底，整批被擋時 100 件會送出 199 個請求並把全部作品記成查不到，v0.14 依 M3 審查修正。）
+- 商品 API 整批回傳 4xx（429 以外）時，把這批拆成兩半各送一次，找出壞的編號：只有「一半成功、一半被拒絕」才證明是某個編號的問題，往被拒絕的那一半繼續拆，拆到剩一件就記成 `unavailable`（§5.3），成功的那一半照常寫回。兩半都被拒絕、一開始就只有一件、或多送的請求超過 16 個，都代表整批被擋（WAF、改版），整批照 429／5xx 退避，不把作品記成查不到。拆半途中臨時查詢讓這個來源進入退避時立刻中止，整批留在佇列，退避結束後重來（v0.20）。（M1 實測不存在的編號只會從回應裡消失、不會讓整批失敗，§10.3；唯一看過的 4xx 是 WAF 的 403。v0.13 對任何 4xx 都拆到底，整批被擋時 100 件會送出 199 個請求並把全部作品記成查不到，v0.14 依 M3 審查修正。）
 - 暫停追蹤的作品（`paused: true`）不放進查價佇列。
 - `runtime.onInstalled`、`runtime.onStartup`，以及 service worker 每次啟動時，都用 `chrome.alarms.get` 檢查排程是否存在，不在就重建（alarms 在瀏覽器重啟時可能被清除）。另外記錄 `lastRunAt`，啟動時若距離上次超過週期就立刻排一次。
 - 處理中每送出一步就把 `drain` alarm 設成 30 秒後（chrome.alarms 的最短間隔），像「沒人按就會響」的開關：service worker 在某一步中途被終止時，30 秒後由 alarm 叫醒接著做。alarm 在處理途中觸發時（一步等很久），再設一次。佇列清空時清掉 `drain`。（M3 實測：處理到第 3/10 件時用 `stopAllWorkers` 終止，42 秒後做完，每件只請求一次。）
-- 佇列的寫法：`ids` 是待處理的作品，`nextIndex` 之前的已完成。新加入追蹤、按「重新查價」的作品排到最前面（同時把已完成的部分清掉、`nextIndex` 歸零）；處理完一步時，佇列沒被改過就把 `nextIndex` 往後移，被改過就把做完的作品從剩下的裡面拿掉。`nextAt` 是這個來源下一次可以送請求的時間（請求間隔、退避都寫在這裡）。
+- 佇列的寫法：`ids` 是待處理的作品，`nextIndex` 之前的已完成。新加入追蹤、按「重新查價」的作品排到最前面（同時把已完成的部分清掉、`nextIndex` 歸零）；處理完一步時，佇列沒被改過就把 `nextIndex` 往後移，被改過就把做完的作品從剩下的裡面拿掉。`nextAt` 是這個來源下一次可以送請求的時間（請求間隔、退避都寫在這裡）。臨時查詢（§3.5）不排進佇列，但和佇列共用同一個 `nextAt`：送請求之前先在 `writeQueue` 裡預約一個時段（把 `nextAt` 往後推），所以兩邊同時送也維持 §3.1 的間隔，退避與失敗次數也一起算。前面要等超過 15 秒（退避中）就不送，直接回覆暫時查不到（v0.19）；等到時段時再確認一次來源沒有在等待途中進入退避（v0.20）。
 - 一輪查價（`check` alarm，週期是 `checkIntervalHours`）：所有沒有暫停的追蹤作品排進 `productInfo`；DLWatcher 使用中時，23 小時內沒請求過的排進 `dlwatcher`。`check` alarm 與 `lastRunAt` 在 M3 就實作（`priceLog` 要有定時查價才累積得起來）；M4 在同一個流程加上通知規則。
 - 所有事件監聽器（`alarms.onAlarm`、`runtime.onMessage`、`contextMenus.onClicked`、`notifications.onClicked`）都在 `background.ts` 最上層同步註冊。
 - 右鍵選單在 `runtime.onInstalled` 先 `chrome.contextMenus.removeAll()` 再 `create`，不在 service worker 每次啟動時建立（重複的 `id` 會出錯）。
@@ -219,7 +228,7 @@ MV3 service worker 閒置 30 秒會被終止，記憶體裡的狀態會消失。
 - IndexedDB 連線處理 `versionchange` 事件：收到就關閉連線並提示重新整理頁面。
 - 同步鎖與 `syncToken` 的「讀取、判斷、寫入」也放在同一個 Promise 佇列裡執行，兩個分頁同時送 `shouldSyncCoupons` 時只有一個拿到 token。
 - **寫入與通知的先後**：以 §4.1 的一批（商品 API 一次最多 100 件）為單位。整批每件作品依 §6.1 處理完後，用**一次** `chrome.storage.local.set({...})` 寫入 `snapshots`、`ruleState`、`notified`、`recentNotifications`，`priceLog` 用一個 IndexedDB transaction 寫入，然後才把這批的候選合併成一則通知並呼叫 `chrome.notifications.create`。service worker 若在中間被終止，寧可漏發也不重複發；漏發的通知仍在「最近的通知」看得到。跨批次不合併（一輪查價最多 10 批，可能出現多則通知）。§4.1 拆半找壞編號時，每一個成功寫回的一半各算一批（v0.15）。（每件各寫一次的話，1,000 件要序列化 1,000 次整份資料；一次 `set` 寫多個 key 是否不可分割，見 §10.3。）
-- **清理**：移除追蹤時刪掉該作品的 `RuleState`、`snapshots`（`priceLog` 與 `history` 保留，重新追蹤時還能用；`history` 有 `dlwatcherLastRequest` 擋著，23 小時內重新追蹤不會再請求）；每次同步優惠券後，刪掉已不存在的 `coupon.key` 的 `RuleState` 與 `Settings.reservedCouponKeys`。
+- **清理**：移除追蹤時刪掉該作品的 `RuleState`、`snapshots`（`priceLog` 與 `history` 保留，重新追蹤時還能用；`history` 有 `dlwatcherLastRequest` 擋著，23 小時內重新追蹤不會再請求；DLWatcher 查詢途中被移除的，查到的 `history` 也照存，v0.20）；每次同步優惠券後，刪掉已不存在的 `coupon.key` 的 `RuleState` 與 `Settings.reservedCouponKeys`。
 
 ---
 
@@ -295,15 +304,15 @@ GET https://dlwatcher.com/product/{作品編號}.json
 | `backoff` | `storage.local` | `{ productInfo, dlwatcher }` 各自的 `{ failures: number; pausedUntil?: string; networkFailures?: number }`（§3.1） | 否 |
 | `lastRunAt` | `storage.local` | `string` | 否 |
 | `dlwatcherHealth` | `storage.local` | `{ allFailingSince?: string; lastFailureAt?: string }`（§3.6 的 7 天自動暫停） | 否 |
-| `dlwatcherLastRequest` | `storage.local` | `[id, at][]`（§3.1） | 否 |
+| `dlwatcherLastRequest` | `storage.local` | `[id, at][]`（§3.1；含臨時查過的作品，§3.5） | 否 |
 | `dailyAutoAdd` | `storage.local` | `{ date: string; count: number; skipped: number }`（§3.2.4 每日上限；`date` 是 JST 日期，`skipped` 是今天因為上限沒有加入的件數，popup 提示用） | 否 |
 | `lastCart` | `storage.local` | `{ ids: string[]; at: string }`（最近一次 `cartSnapshot`，F15「從購物車選擇」用） | 否 |
 | `untracked` | `storage.local` | `[id, at][]`（你在擴充功能裡移除的作品，F2 不加回來；最多 1,000 筆、保留 180 天） | 否 |
 | `lastManualSyncAt` | `storage.local` | `string`（§3.2.4 `syncCouponsNow` 冷卻） | 否 |
-| `recheckAt` | `storage.local` | `[id, at][]`（§3.2.4 `recheck` 冷卻） | 否 |
+| `recheckAt` | `storage.local` | `[id, at][]`（§3.2.4 `recheck` 冷卻；查已追蹤但沒有價格的作品也共用，§3.5） | 否 |
 | `seenDocuments` | `storage.session` | `{ badge, cart, track }`，各是 `[documentId, at][]`（§3.2.4） | 否 |
-| `rateCounters` | `storage.session` | 每種訊息的每分鐘計數（§3.2.4） | 否 |
-| `lookupCache` | `storage.session` | §3.5 | 否 |
+| `rateCounters` | `storage.session` | `[key, 這一分鐘的開始時間, 次數][]`，每種訊息的每分鐘計數（§3.2.4；`badgeInfo` 依分頁分開） | 否 |
+| `lookupCache` | `storage.session` | §3.5（`Array`，舊的在前） | 否 |
 | `couponSyncLock` | `storage.session` | `{ token, tabId, documentId, expiresAt }`（§5.4） | 否 |
 | `pendingManual` | `storage.session` | `{ tabId, expiresAt }`（F14） | 否 |
 | `storageLock` | `storage.session` | `{ ok: boolean; at: string }`（§4.2 `setAccessLevel` 的結果） | 否 |
@@ -688,7 +697,12 @@ DL_Assistant/
 │  │  ├─ nav.ts                 # DlsiteNavUrl 品牌型別、openTab、openPopupWindow、固定的網址常數；唯一可以開分頁／視窗的檔案（§3.4）
 │  │  ├─ text.ts                # htmlToText（DOMParser，只在 content script 使用）
 │  │  ├─ messages.ts            # 訊息的 zod schema 與來源檢查（§3.2.4）
-│  │  ├─ lookup.ts              # 臨時查史低（session 快取）
+│  │  ├─ lookup.ts              # 臨時查史低（session 快取）、加入追蹤時轉存（background 專用）
+│  │  ├─ badge-info.ts          # badgeInfo 的回覆，只讀本機資料（background 專用）
+│  │  ├─ rate-limit.ts          # 每分鐘的頻率上限（§3.2.4，background 專用）
+│  │  ├─ context-menu.ts        # 右鍵選單（F13，background 專用）
+│  │  ├─ ext-client.ts          # 擴充功能頁面送訊息與錯誤說明文字（popup、儀表板、lookup.html 共用）
+│  │  ├─ recheck-cooldown.ts    # 重新查價的 10 分鐘冷卻（recheck 與 lookup 共用，background 專用）
 │  │  ├─ queue.ts               # 查價佇列、請求間隔、退避、drain／check alarm（§4.1）
 │  │  ├─ price-check.ts         # 一次查價請求與寫入：商品 API（4xx 拆批）、DLWatcher（合理性檢查後才覆蓋）
 │  │  ├─ price-log.ts           # priceLog 的新增規則（§5.3，純函式）
@@ -704,14 +718,18 @@ DL_Assistant/
 │  │  └─ selectors.ts           # DLsite DOM 選擇器與頁面文字的 regex（集中管理）
 │  ├─ content/                  # content script 的 UI 與邏輯（原生 DOM，§3.2.5）
 │  │  ├─ cart.ts                # F1 加入購物車偵測、F2 購物車頁的作品編號
+│  │  ├─ badge.ts               # F8 徽章、F12「查史低」（closed shadow root）
+│  │  ├─ badge-text.ts、spark.ts # 徽章文字、走勢小圖的 SVG path（純函式，LookupPanel 也用）
+│  │  ├─ dom.ts                 # 等待頁面狀態（load、顯示、元素出現）
 │  │  └─ messaging.ts           # 送訊息給 background（最多重試一次）
 │  └─ components/               # 共用 React 元件（只用於擴充功能頁面）
 │     ├─ WorkLink.tsx           # 作品頁連結；可以寫 <a href> 的三個元件之一（§3.4）
 │     ├─ NavLink.tsx            # nav.ts 常數的連結
 │     ├─ WorkImage.tsx          # 作品圖片；唯一可以寫 <img> 的元件（§3.2.2）
+│     ├─ LookupPanel.tsx        # 臨時查史低的結果（popup、lookup.html 共用）
 │     └─ ExportButton.tsx       # 匯出下載（blob: 網址的 <a download>，§3.7）
 └─ tests/                       # Vitest 測試；fixtures/ 放去識別化的 API 回應範例
-   ├─ e2e/                      # Chrome 實機驗證（CDP pipe，不用 puppeteer）：verify-m1.ts、verify-m2.ts（假的 DLsite 頁面）、verify-m3.ts（假的商品 API 與 DLWatcher）、verify-m4.ts（通知與 storage 寫入的不可分割性）、check-dev-csp.ts
+   ├─ e2e/                      # Chrome 實機驗證（CDP pipe，不用 puppeteer）：verify-m1.ts、verify-m2.ts（假的 DLsite 頁面）、verify-m3.ts（假的商品 API 與 DLWatcher）、verify-m4.ts（通知與 storage 寫入的不可分割性）、verify-m5.ts（儀表板）、verify-m6.ts（徽章與臨時查詢）、check-context-menu.ts（原生右鍵選單，要有桌面的 Windows）、check-dev-csp.ts
    └─ lint-fixtures/            # 每一種違規寫法的範例檔與應該擋下它的規則，CI 確認 ESLint 都會報錯（§3.4）
       └─ content/               # content script 專用的 DOM 寫法範例（§3.2.5）
 ```
@@ -729,7 +747,7 @@ DL_Assistant/
 | M3 史低（✅ 2026-11-23，v0.14 依審查修正；走勢圖本身在 M5 畫，M3 完成的是走勢資料 `buildTrend()` 與它的測試；popup 顯示史低與 DLWatcher 開關） | DLWatcher 串接、歷史資料存 IndexedDB、自己的 `priceLog`、合理性檢查、查價佇列與退避、定時查價（`check` alarm） | 每個追蹤作品都有史低和期間；在設定關閉 DLWatcher 後，史低與走勢改用自己的紀錄；查價途中 service worker 被終止，重啟後能接著做；「可買 → 查不到 ×3 → 可買（同價）」得到 3 筆紀錄；「關瀏覽器 3 天、前後同價」得到 2 筆紀錄，中間畫虛線；DLWatcher 合理性檢查的 4 個不通過案例（`lowest` 過高、過低、`start > end`、走勢點超出 0～1）都保留舊資料 |
 | M4 通知（✅ 2026-11-24，v0.16 依審查修正；商品 API 是 CDP 回應的假資料。系統通知用 `chrome.notifications.getAll()` 確認有建立，headless 沒有實際看到 Windows 通知的畫面；點擊通知 CDP 做不到，開啟的網址只有單元測試；合併通知開啟的 `dashboard.html` 在 M5 才有） | §6.1 的處理步驟（接在 M3 的查價流程上）、去重、一批一次寫入、DLWatcher 自動暫停的系統通知（§3.6） | 作品打折時收到一次通知；回到原價後再次打折會再通知；§6.1 列出的所有測試情境通過（含查不到一次不重發、一批多件合併成一則、暫停恢復） |
 | M5 儀表板（✅ 2026-12-22，v0.18 依審查修正；商品 API 與 DLWatcher 全由 CDP 回應假資料，`verify:m5` 在 Chrome 159 上 8/8 通過；走勢圖確認有畫出線條、沒有拋錯，虛線只有資料轉換的單元測試，沒有在畫面上驗證；列內的設定目標價／暫停／重新查價／移除沒有在儀表板上實機點過；「儀表板大量載入作品圖片是否被 DLsite 限流」仍未確認，見 verification.md） | 表格、走勢圖、等待建議、最近的通知；在列內設定目標價／暫停／重新查價／移除（§2 F3） | 一頁看完所有追蹤作品的價格狀況；`dashboard.html?n=` 帶不存在的 ID 時不篩選、不報錯 |
-| M6 作品頁徽章與臨時查詢 | 作品頁史低徽章、「查史低」按鈕、popup 查詢、右鍵選單與 `lookup.html` | 未追蹤的作品也查得到史低，而且追蹤清單沒有多出東西；開啟 10 個作品頁（含未追蹤），開發者工具的網路面板裡擴充功能沒有發出任何請求 |
+| M6 作品頁徽章與臨時查詢（✅ 2026-12-22，v0.20 依審查修正；DLsite 頁面、商品 API 與 DLWatcher 是 CDP 回應的假資料，`verify:m6` 在 Chrome 159 上 30/30 通過；右鍵選單的原生選單用 `check-context-menu.ts` 確認。另外在一件作品的真實作品頁（未登入）確認過徽章的位置、不被頁面移除、查詢能用。沒有驗證到：登入狀態、手機版頁面上的徽章、真正的 popup 視窗，見 verification.md） | 作品頁史低徽章、「查史低」按鈕、popup 查詢、右鍵選單與 `lookup.html` | 未追蹤的作品也查得到史低，而且追蹤清單沒有多出東西；開啟 10 個作品頁（含未追蹤），開發者工具的網路面板裡擴充功能沒有發出任何請求 |
 | M7 優惠券同步 | content script 呼叫優惠券 API、`requestCouponSync` 與同步鎖、立即同步、到期提醒 | 在任一 DLsite 頁面觸發同步後，擴充功能裡的券和「マイページ → クーポン管理」顯示的一致；`[]`、全部解析失敗、未登入三種情況本機的券都保留；重複送同一個 `syncToken` 被拒絕；連按「立即同步」只發一次請求；未登入時 1 小時內不重試；`pendingManual` 過期後不能略過 6 小時 |
 | M8 購買試算 | 先確認 WXT 能打包 Web Worker；§12 最佳化演算法、試算頁面、比較表 | 用 10 件作品＋3～5 張券（含一次性券）測試，結果和暴力窮舉一致；1 張可重複使用券配 4 件作品得到 1 單；`k′ > 8` 的反例選到效益最大的券；實測 n = 15、`k′` = 0／4／8 的計算時間並記錄 |
 | M9 匯出、台幣參考價與 popup | F10 匯出（`ExportButton`）、F11 台幣參考價、F9 popup 的優惠摘要與最近的通知 | 匯出檔不含優惠券與設定；`ExportButton` 以外的元件寫 `<a>` 會被 lint 擋下 |

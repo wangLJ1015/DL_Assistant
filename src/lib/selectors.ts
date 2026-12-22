@@ -26,11 +26,17 @@ export const CART_LIST_SELECTOR = 'ul.cart_list';
 export const CART_ITEM_SELECTOR = 'ul.cart_list > li.cart_list_item';
 export const CART_ITEM_ID_ATTR = 'data-product-id';
 
+/**
+ * 作品頁的價格區塊（2026-12-22 實測，電腦版與 `*-touch` 手機版都各有一個；預告頁 `/announce/` 沒有）。
+ * 徽章插在它的後面（§3.2.5）。
+ */
+export const PRICE_BLOCK_SELECTOR = '.c-purchaseBox__main';
+
 /** 購物車頁：`/<分站>/cart` 或 `/<分站>/cart/`（各分站共用同一個購物車）。 */
-const CART_PAGE_PATH_RE = /^\/[a-z]+(?:-[a-z]+)?\/cart\/?$/;
+const CART_PAGE_PATH_RE = /^\/[a-z]+(?:-[a-z]+){0,2}\/cart\/?$/;
 
 /** 列表頁加入購物車連結的路徑（不是作品頁網址，所以 §3.2.2 的 regex 不適用）。 */
-const CART_ADD_PATH_RE = /^\/[a-z]+(?:-[a-z]+)?\/cart\/=\/product_id\/([A-Z]{2}\d{6,8})(?:\.html)?$/;
+const CART_ADD_PATH_RE = /^\/[a-z]+(?:-[a-z]+){0,2}\/cart\/=\/product_id\/([A-Z]{2}\d{6,8})(?:\.html)?$/;
 
 /** 安全地解析網址；只接受 https://www.dlsite.com、沒有帳號密碼。 */
 function parseDlsiteUrl(href: string, base?: string): URL | null {

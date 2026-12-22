@@ -1,11 +1,18 @@
 // 一次查價請求與寫入（background 專用）。排程、請求間隔與退避在 queue.ts（§4.1）。
 import { apiGet } from './api/endpoints';
 import { applyProductInfo, parseProductInfoResponse, toSnapshot, unavailableSnapshot, type ProductInfo } from './api/dlsite';
-import { checkDlwatcherSanity, isDivergent, parseDlwatcherResponse, toHistoryRecord, type SanityFailure } from './api/dlwatcher';
+import {
+  checkDlwatcherSanity,
+  isDivergent,
+  parseDlwatcherResponse,
+  toHistoryRecord,
+  type DlwatcherData,
+  type SanityFailure,
+} from './api/dlwatcher';
 import { appendPriceObservations, readHistories, readHistory, readPriceLog, readPriceLogs, writeHistory } from './db';
 import { nowIso } from './dates';
 import { isDlwatcherActive } from './history';
-import { MAX_NOT_FOUND_COUNT, type HistoryRecord, type TrackedItem } from './models';
+import { MAX_NOT_FOUND_COUNT, type HistoryRecord, type PriceSnapshot, type TrackedItem } from './models';
 import { buildWorkNotice, newNotificationId, showNotification, toRecent, type NoticeContent, type NoticeWork } from './notify';
 import { observationFromSnapshot, priceLogGapMs, type PriceObservation } from './price-log';
 import { evaluateWork } from './rules';
@@ -30,6 +37,8 @@ export type ProductBatchResult =
   | { kind: 'retry'; reason: string }
   /** 連不上（離線、逾時）：稍後整批重試，間隔隨連續次數加長。 */
   | { kind: 'network' }
+  /** 拆半途中不能再送請求（別的請求失敗、進入退避）：中止，整批留在佇列稍後重來。 */
+  | { kind: 'interrupted' }
   /** 回應無法解析等：這一輪跳過這批。 */
   | { kind: 'failed'; reason: string };
 
@@ -41,7 +50,7 @@ export const MAX_SPLIT_REQUESTS = 16;
 type Fetched =
   | { kind: 'ok'; found: Map<string, ProductInfo>; invalidIds: Set<string> }
   | { kind: 'rejected'; status: number }
-  | { kind: 'other'; result: ProductBatchResult };
+  | { kind: 'other'; result: Extract<ProductBatchResult, { kind: 'retry' | 'network' | 'failed' }> };
 
 async function fetchBatch(batch: readonly string[]): Promise<Fetched> {
   const res = await apiGet('productInfo', { ids: batch });
@@ -56,14 +65,26 @@ async function fetchBatch(batch: readonly string[]): Promise<Fetched> {
   return { kind: 'ok', found: parsed.found, invalidIds: new Set(parsed.invalid.map((x) => x.id)) };
 }
 
+/** 臨時查史低用：查一件作品，不寫任何資料（§3.5）。單獨一件被 4xx 拒絕分不出是編號還是整批被擋，照 429 退避（§4.1）。 */
+export async function fetchProduct(
+  id: string,
+): Promise<{ kind: 'found'; info: ProductInfo } | { kind: 'missing' | 'invalid' | 'retry' | 'network' | 'failed' }> {
+  const r = await fetchBatch([id]);
+  if (r.kind === 'rejected') return { kind: 'retry' };
+  if (r.kind === 'other') return { kind: r.result.kind };
+  const info = r.found.get(id);
+  if (info) return { kind: 'found', info };
+  return { kind: r.invalidIds.has(id) ? 'invalid' : 'missing' };
+}
+
 /**
  * 查一批作品的現價並寫回（§4.2：快照一次 set、priceLog 一個 transaction）。
  * 整批回傳 4xx（429 以外）時，拆成兩半找壞的編號（§4.1）：只有「一半成功、一半被拒絕」才證明是某個編號的問題，
  * 往被拒絕的那一半繼續拆，拆到剩一件就記成查不到。兩半都被拒絕、一開始就只有一件、或多送的請求超過上限，
  * 都代表整批被擋（WAF、改版），當作 429／5xx 退避，不把作品記成查不到。
- * `beforeExtraRequest`：每多送一個請求之前呼叫（維持請求間隔）。
+ * `beforeExtraRequest`：每多送一個請求之前呼叫，等到可以送的時候（§3.1 請求間隔）；回傳 false 就不能送，中止拆半。
  */
-export async function checkProductBatch(batch: readonly string[], beforeExtraRequest: () => Promise<void>): Promise<ProductBatchResult> {
+export async function checkProductBatch(batch: readonly string[], beforeExtraRequest: () => Promise<boolean>): Promise<ProductBatchResult> {
   const first = await fetchBatch(batch);
   if (first.kind === 'other') return first.result;
   if (first.kind === 'ok') return { kind: 'done', outcomes: await writeProductResults(batch, first.found, first.invalidIds) };
@@ -79,7 +100,7 @@ export async function checkProductBatch(batch: readonly string[], beforeExtraReq
     const halves = [suspects.slice(0, mid), suspects.slice(mid)];
     const results: Fetched[] = [];
     for (const half of halves) {
-      await beforeExtraRequest();
+      if (!(await beforeExtraRequest())) return { kind: 'interrupted' };
       budget--;
       const r = await fetchBatch(half);
       if (r.kind === 'other') return r.result;
@@ -214,11 +235,8 @@ export type DlwatcherOutcome =
   | { kind: 'retry'; reason: string }
   | { kind: 'network' };
 
-/**
- * 查一件作品的 DLWatcher 史低並寫進 IndexedDB（§3.6）：只有驗證成功、而且通過合理性檢查時才覆蓋，
- * 失敗時保留上一次的資料。
- */
-export async function checkDlwatcherItem(id: string): Promise<DlwatcherOutcome> {
+/** 抓一件作品的 DLWatcher 資料並驗證格式（還沒做合理性檢查）。 */
+async function fetchDlwatcher(id: string): Promise<{ kind: 'data'; data: DlwatcherData } | DlwatcherOutcome> {
   const res = await apiGet('dlwatcher', { id });
   if (!res.ok) {
     if (res.kind === 'network') return { kind: 'network' };
@@ -227,18 +245,47 @@ export async function checkDlwatcherItem(id: string): Promise<DlwatcherOutcome> 
     return { kind: 'rejected', reason: res.kind === 'http' ? `http${res.status}` : res.kind };
   }
   const parsed = parseDlwatcherResponse(res.text, id);
-  if (!parsed.ok) return { kind: 'rejected', reason: parsed.reason };
+  return parsed.ok ? { kind: 'data', data: parsed.data } : { kind: 'rejected', reason: parsed.reason };
+}
+
+/** §3.6 合理性檢查，通過就轉成 HistoryRecord。`snapshot`：目前的快照（DLsite 給的原價）。 */
+async function toCheckedHistory(
+  data: DlwatcherData,
+  snapshot: PriceSnapshot | undefined,
+  fetchedAt: string,
+): Promise<HistoryRecord | SanityFailure> {
+  const [log, prev] = await Promise.all([readPriceLog(data.id), readHistory(data.id)]);
+  // 原價的參考值來自 DLsite（自己的紀錄與目前的快照），不能只信 DLWatcher 自己給的 regularPrice。
+  const officialPrices = log.map((e) => e.officialPrice);
+  if (snapshot) officialPrices.push(snapshot.officialPrice);
+  return checkDlwatcherSanity(data, officialPrices, Date.now()) ?? toHistoryRecord(data, fetchedAt, isDivergent(data, prev, log));
+}
+
+/** 臨時查史低用：抓 DLWatcher 並做同樣的檢查，但不寫進 IndexedDB（§3.5）。 */
+export async function fetchLookupHistory(
+  id: string,
+  snapshot: PriceSnapshot,
+): Promise<{ outcome: DlwatcherOutcome; record: HistoryRecord | null }> {
+  const r = await fetchDlwatcher(id);
+  if (r.kind !== 'data') return { outcome: r, record: null };
+  const checked = await toCheckedHistory(r.data, snapshot, nowIso());
+  if (typeof checked === 'string') return { outcome: { kind: 'rejected', reason: checked }, record: null };
+  return { outcome: { kind: 'saved' }, record: checked };
+}
+
+/**
+ * 查一件作品的 DLWatcher 史低並寫進 IndexedDB（§3.6）：只有驗證成功、而且通過合理性檢查時才覆蓋，
+ * 失敗時保留上一次的資料。查詢途中被移除的作品也照存：移除時本來就保留 history（§4.2），重新追蹤或查史低時還能用，
+ * 不必在 23 小時內再請求一次（M6 審查）。
+ */
+export async function checkDlwatcherItem(id: string): Promise<DlwatcherOutcome> {
+  const r = await fetchDlwatcher(id);
+  if (r.kind !== 'data') return r;
   const fetchedAt = nowIso();
   return writeQueue(async (): Promise<DlwatcherOutcome> => {
-    if (!(await readItems()).has(id)) return { kind: 'rejected', reason: 'notTracked' }; // 查詢途中被移除
-    const [log, prev, snapshots] = await Promise.all([readPriceLog(id), readHistory(id), readSnapshots()]);
-    // §3.6：原價的參考值來自 DLsite（自己的紀錄與目前的快照），不能只信 DLWatcher 自己給的 regularPrice。
-    const officialPrices = log.map((e) => e.officialPrice);
-    const snap = snapshots.get(id);
-    if (snap) officialPrices.push(snap.officialPrice);
-    const failure = checkDlwatcherSanity(parsed.data, officialPrices, Date.now());
-    if (failure) return { kind: 'rejected', reason: failure };
-    await writeHistory(toHistoryRecord(parsed.data, fetchedAt, isDivergent(parsed.data, prev, log)));
+    const checked = await toCheckedHistory(r.data, (await readSnapshots()).get(id), fetchedAt);
+    if (typeof checked === 'string') return { kind: 'rejected', reason: checked };
+    await writeHistory(checked);
     return { kind: 'saved' };
   });
 }

@@ -12,9 +12,10 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | M2 自動追蹤（購物車偵測、購物車頁同步） | ✅ 完成，依審查修正（v0.11）；popup 作品縮圖（v0.12） |
 | M3 史低（DLWatcher、IndexedDB 歷史、自己的 priceLog、查價佇列與退避、`check` alarm 定時查價） | ✅ 完成，依審查修正（v0.14），PR #1 已合併 |
 | M4 通知（規則引擎、去重、一批一次寫入再通知、DLWatcher 自動暫停通知、`setPaused`／`setTarget`） | ✅ 完成，依審查修正（v0.16），PR #2 已合併 |
-| M5 儀表板（表格、走勢圖、等待建議、最近的通知、`dashboard.html?n=` 篩選、列內管理） | ✅ 完成，依審查修正（v0.18），分支 `m5-dashboard`；走勢圖用 Chart.js |
-| **M6 作品頁徽章與臨時查詢** | **下一個要做的**。完成標準見 SPEC.md §9 的 M6 列 |
-| M7～M9 | 未開始（優惠券同步、購買試算、匯出與 popup 摘要） |
+| M5 儀表板（表格、走勢圖、等待建議、最近的通知、`dashboard.html?n=` 篩選、列內管理） | ✅ 完成，依審查修正（v0.18），PR #3 已合併；走勢圖用 Chart.js |
+| M6 作品頁徽章與臨時查詢（徽章、「查史低」、popup 查詢、右鍵選單與 `lookup.html`） | ✅ 完成，依審查修正（v0.20），分支 `m6-badge-lookup` |
+| **M7 優惠券同步** | **下一個要做的**。完成標準見 SPEC.md §9 的 M7 列 |
+| M8～M9 | 未開始（購買試算、匯出與 popup 摘要） |
 
 - 規格版本：看 SPEC.md 第 3 行；每一版改了什麼看 CHANGELOG.md 最上面幾條。
 - `main` 在 GitHub（`wangLJ1015/DL_Assistant`）。CI（`.github/workflows/ci.yml`）在 push 與 PR 時跑格式、lint、型別、單元測試、建置、manifest 檢查。
@@ -32,7 +33,8 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | `docs/planner.md` | §10.1、§10.2 用券規則、§12 購買試算演算法 |
 | `CHANGELOG.md` | 每一版的變更摘要 |
 
-- 做 M5：SPEC.md §2 F7、§3.6（史低並列、走勢圖的虛線）、§6.2（`dashboard.html?n=` 的檢查、等待建議、最近的通知）、§5.3，security.md §3.2.2、§3.4（連結與圖片元件），verification.md 標 M5 的列。
+- 碰到徽章或臨時查詢：SPEC.md §3.5、§3.6 最後幾條、§4.1（共用請求時段），security.md §3.2.4、§3.2.5。
+- 碰到儀表板：SPEC.md §2 F7、§3.6（史低並列、走勢圖的虛線）、§6.2（`dashboard.html?n=` 的檢查、等待建議、最近的通知）、§5.3，security.md §3.2.2、§3.4（連結與圖片元件）。
 - 碰到通知：SPEC.md §6、§6.1（規則引擎在 `lib/rules.ts`，單元測試照步驟寫）、§6.2（`lib/notify.ts`）、§4.2（一批一次寫入再通知）。
 - 碰到 content script：security.md §3.2.4、§3.2.5（規則很多，改之前一定要讀）。
 - 碰到任何對外請求：security.md §3.4、§3.1，以及 `src/lib/api/endpoints.ts`。
@@ -48,6 +50,8 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m2     # M2 實機驗證�
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m3     # M3 實機驗證（約 4 分鐘，不連網）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m4     # M4 實機驗證（通知＋強制結束 Chrome 的寫入一致性，約 2 分鐘，不連網；M4_PART=notify 或 atomic 只跑一半）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m5     # M5 實機驗證（儀表板，不到 1 分鐘，不連網；M5_SCREENSHOT=<png 路徑> 另存畫面）
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m6     # M6 實機驗證（徽章與臨時查詢，約 1 分鐘，不連網；M6_SCREENSHOT=<資料夾> 另存畫面）
+node tests/e2e/check-context-menu.ts                           # 原生右鍵選單（Windows 桌面，會跳出 Chrome 視窗約 20 秒，不連網）
 ```
 
 - `check:all` 不能用 `pnpm ci`（那是 pnpm 內建的乾淨安裝指令）。
@@ -90,6 +94,8 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m5     # M5 實機驗證�
   - 不用 React、不讀頁面文字、不碰 storage、不發請求（優惠券同步 M7 例外，見 §5.4）。import 白名單與打包後的模組清單由 ESLint 和 `check-manifest`（比對 `scripts/content-modules.baseline.json`）雙重檢查。
 - **storage**：只有 background 寫入，所有讀改寫都經過 `writeQueue`。`storage.local` 用 `setAccessLevel('TRUSTED_CONTEXTS')` 鎖住，失敗會記在 `storage.session` 的 `storageLock`。讀回的資料一律再跑 zod 驗證。
 - **對外請求**：`apiGet(key, params)` → `assertAllowed()` 完全比對 origin、path、參數。CSP 的 `connect-src` 寫到路徑。DLsite 的 WAF 對奇怪的參數回 403 HTML。
+- **退避的「波」**（`queue.ts` 的 `waves`、`Slot`，M6 審查）：送請求一律先 `acquireSlot()`，回傳 null 就不能送；記錄結果時把 slot 一起傳進去，同一波的失敗才不會重複計算。DLWatcher 只能經過 `requestDlwatcher()`（同一件同時只有一個請求）。
+- **加入追蹤**：每一種加入方式都要經過 `startTracking()`（它會先試 `adoptLookup()`），不要直接呼叫 `requestChecks()`。
 - **導覽**：開分頁、連結只能用 `lib/nav.ts`、`WorkLink`、`NavLink`（品牌型別 `DlsiteNavUrl`／`ExtPageUrl`）；圖片只能用 `WorkImage`。ESLint 強制。
 - **日期**：只能在 `lib/dates.ts` 解析；DLsite 的時間是 JST、沒有年份（§5.5）。
 - **實機驗證**：Chrome 137 起正式版不支援 `--load-extension`，改用 CDP 的 `Extensions.loadUnpacked` 加 `--enable-unsafe-extension-debugging`。WXT 會在 `generateBundle` 之後再改寫檔案，需要最終檔案內容時用 `writeBundle`。
@@ -98,6 +104,7 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m5     # M5 實機驗證�
 - **WXT 的 `public/` 在專案根目錄**（不是 `src/public`）：圖示在 `public/icon/`。新增檔案後要 `wxt prepare`，`browser.runtime.getURL()` 的型別才認得。
 - **通知**：每批一次 `storage.local.set`（`snapshots`、`ruleState`、`notified`、`recentNotifications` 一起），priceLog 一個 transaction，寫完才 `notifications.create`（§4.2）。查不到時規則狀態維持上次的結果（§6.1 第 4 步，v0.15）。
 - **DLsite 實測過的結構**（2026-11-23，未登入）：作品頁的加入購物車是 `button.btn_cart[data-ga4-ref="cart_add"]`（送 `POST /api/cart/<分站>/add`）；列表頁是 `a.btn_cart[href="/<分站>/cart/=/product_id/<ID>.html"]`；購物車頁 `/<分站>/cart/` 各分站共用，作品在 `ul.cart_list > li.cart_list_item[data-product-id]`。都集中在 `src/lib/selectors.ts`。
+- **作品頁是 Vue（Nuxt）**（2026-12-22 實測）：價格區塊是 `.c-purchaseBox__main`，側欄只有約 186px 寬。徽章等 `load` 之後才插入，太早插入可能被 hydration 移除。第一次打開會跳出語言選擇視窗（`.c-overlay--localeSuggest`）蓋住整頁，自動化點擊前要先移掉。
 
 ## 7. 檔案地圖
 
@@ -106,7 +113,8 @@ src/entrypoints/background.ts       唯一的 storage 寫入者；訊息分派�
 src/entrypoints/dlsite-content.ts   content script 入口（F1、F2）
 src/entrypoints/popup/              popup（React）
 src/entrypoints/dashboard/          儀表板頁面（React＋Chart.js，M5）：表格、走勢圖、等待建議、最近的通知
-src/content/                        content script 的邏輯（原生 DOM）
+src/entrypoints/lookup/             右鍵查史低的小視窗 lookup.html（M6）
+src/content/                        content script 的邏輯（原生 DOM）：cart.ts（F1、F2）、badge.ts（F8、F12 徽章）
 src/lib/api/endpoints.ts            apiGet、assertAllowed、端點表；唯一可以 fetch 的檔案
 src/lib/api/dlsite.ts, dlwatcher.ts API 回應的 zod schema 與轉換
 src/lib/price-check.ts, queue.ts    查價流程、查價佇列與退避（§4.1）
@@ -114,11 +122,15 @@ src/lib/db.ts, history.ts, price-log.ts   IndexedDB、DLWatcher 歷史、自己�
 src/lib/tracking.ts, auto-track.ts, content-handlers.ts   追蹤清單、自動加入、content 訊息處理
 src/lib/storage.ts, models.ts       storage 存取層、§5.3 資料模型
 src/lib/messages.ts                 訊息 schema 與來源檢查（快照測試鎖住）
+src/lib/lookup.ts                   臨時查史低的快取與查詢、加入追蹤時轉存 adoptLookup()（M6）
+src/lib/recheck-cooldown.ts          重新查價的 10 分鐘冷卻（recheck 與 lookup 共用）
+src/lib/badge-info.ts, rate-limit.ts, context-menu.ts   badgeInfo 的回覆、每分鐘上限、右鍵選單（background 專用）
 src/lib/rules.ts                    isOnSale、§6.1 通知規則引擎（純函式）
 src/lib/chart.ts                    走勢線段 → Chart.js 資料點與虛線旗標（純函式，不 import Chart.js）
 src/lib/notify.ts                   通知內容、chrome.notifications、點擊（§6.2）
 src/lib/ids.ts, nav.ts, selectors.ts, dates.ts, schema.ts
-src/components/                     WorkLink、NavLink、WorkImage
+src/lib/ext-client.ts               擴充功能頁面送訊息的共用函式
+src/components/                     WorkLink、NavLink、WorkImage、LookupPanel
 scripts/manifest-policy.ts          權限、CSP、content script 設定的唯一來源
 scripts/check-manifest.ts           manifest 與打包結果檢查
 eslint.config.js                    安全規則（每條都有 lint fixture）
@@ -129,7 +141,7 @@ tests/e2e/                          CDP 實機驗證腳本
 
 - `minimum_chrome_version` 是 120，但 `setAccessLevel` 只在 Chrome 157、158 實測過（2026-11-24 `verify:chrome` 在 158 通過）。使用者用的是自動更新的最新版 Chrome（目前 158），曾考慮把下限改成 157，還沒決定。
 - M2 沒在真的 DLsite（尤其登入狀態）上端到端測過；登入後才出現的帳號頁路徑、按「購入手続きへ」之後的付款頁網址還沒確認。
-- 作品編號 `RJ／RE／BJ／VJ` 以外的前綴、手機版（`touch`）作品頁網址：移到 M6 確認。
+- 徽章沒有在登入狀態、也沒有在手機版（`-touch`）頁面上實際看過；真正的 popup 視窗沒有測過（只測過開在分頁裡的 `popup.html`）。
 - 從 DLsite 購物車刪除作品**不會**取消追蹤：這是使用者確認過的行為（§2 F1），不是 bug。
 - 其他各里程碑的待確認項目見 `docs/verification.md` 裡的「未確認」。
 

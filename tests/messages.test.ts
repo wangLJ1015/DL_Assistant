@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  badgeInfoReplySchema,
   classifyMessage,
   contentMessageSchema,
   extMessageSchema,
   isBackgroundSender,
   isContentSender,
   isExtPageSender,
+  lookupReplySchema,
   toContentMessageSchema,
   type SenderLike,
 } from '../src/lib/messages';
@@ -75,6 +77,13 @@ describe('message schemas', () => {
       content: z.toJSONSchema(contentMessageSchema, { unrepresentable: 'any' }),
       ext: z.toJSONSchema(extMessageSchema, { unrepresentable: 'any' }),
       toContent: z.toJSONSchema(toContentMessageSchema, { unrepresentable: 'any' }),
+    }).toMatchSnapshot();
+  });
+
+  it('replies of badgeInfo and lookup are locked by snapshot too (M6 review)', () => {
+    expect({
+      badgeInfo: z.toJSONSchema(badgeInfoReplySchema, { unrepresentable: 'any' }),
+      lookup: z.toJSONSchema(lookupReplySchema, { unrepresentable: 'any' }),
     }).toMatchSnapshot();
   });
 
