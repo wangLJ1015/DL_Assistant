@@ -4,16 +4,17 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 
 **先讀這份，再依任務只讀規格裡相關的章節。** SPEC.md 加上 `docs/` 很長，不要整份讀，用 `grep -n "§4.1\|### 4.1"` 之類的方式找到章節再讀那一段。
 
-## 1. 目前狀態（2026-11-24）
+## 1. 目前狀態（2026-12-22）
 
 | 里程碑 | 狀態 |
 |---|---|
 | M1 骨架 | ✅ 完成，依審查修正（v0.9） |
 | M2 自動追蹤（購物車偵測、購物車頁同步） | ✅ 完成，依審查修正（v0.11）；popup 作品縮圖（v0.12） |
 | M3 史低（DLWatcher、IndexedDB 歷史、自己的 priceLog、查價佇列與退避、`check` alarm 定時查價） | ✅ 完成，依審查修正（v0.14），PR #1 已合併 |
-| M4 通知（規則引擎、去重、一批一次寫入再通知、DLWatcher 自動暫停通知、`setPaused`／`setTarget`） | ✅ 完成，依審查修正（v0.16），分支 `m4-notifications` |
-| **M5 儀表板** | **下一個要做的**：表格、走勢圖、等待建議、最近的通知；`dashboard.html?n=`（M4 的合併通知點擊後會開它，目前這頁還不存在）。完成標準見 SPEC.md §9 的 M5 列 |
-| M6～M9 | 未開始（作品頁徽章與臨時查詢、優惠券同步、購買試算、匯出與 popup 摘要） |
+| M4 通知（規則引擎、去重、一批一次寫入再通知、DLWatcher 自動暫停通知、`setPaused`／`setTarget`） | ✅ 完成，依審查修正（v0.16），PR #2 已合併 |
+| M5 儀表板（表格、走勢圖、等待建議、最近的通知、`dashboard.html?n=` 篩選、列內管理） | ✅ 完成，依審查修正（v0.18），分支 `m5-dashboard`；走勢圖用 Chart.js |
+| **M6 作品頁徽章與臨時查詢** | **下一個要做的**。完成標準見 SPEC.md §9 的 M6 列 |
+| M7～M9 | 未開始（優惠券同步、購買試算、匯出與 popup 摘要） |
 
 - 規格版本：看 SPEC.md 第 3 行；每一版改了什麼看 CHANGELOG.md 最上面幾條。
 - `main` 在 GitHub（`wangLJ1015/DL_Assistant`）。CI（`.github/workflows/ci.yml`）在 push 與 PR 時跑格式、lint、型別、單元測試、建置、manifest 檢查。
@@ -46,6 +47,7 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:chrome # M1 實機驗證�
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m2     # M2 實機驗證（DLsite 頁面全是 CDP 回應的假頁面，不連網）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m3     # M3 實機驗證（約 4 分鐘，不連網）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m4     # M4 實機驗證（通知＋強制結束 Chrome 的寫入一致性，約 2 分鐘，不連網；M4_PART=notify 或 atomic 只跑一半）
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m5     # M5 實機驗證（儀表板，不到 1 分鐘，不連網；M5_SCREENSHOT=<png 路徑> 另存畫面）
 ```
 
 - `check:all` 不能用 `pnpm ci`（那是 pnpm 內建的乾淨安裝指令）。
@@ -103,6 +105,7 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m4     # M4 實機驗證�
 src/entrypoints/background.ts       唯一的 storage 寫入者；訊息分派、alarms
 src/entrypoints/dlsite-content.ts   content script 入口（F1、F2）
 src/entrypoints/popup/              popup（React）
+src/entrypoints/dashboard/          儀表板頁面（React＋Chart.js，M5）：表格、走勢圖、等待建議、最近的通知
 src/content/                        content script 的邏輯（原生 DOM）
 src/lib/api/endpoints.ts            apiGet、assertAllowed、端點表；唯一可以 fetch 的檔案
 src/lib/api/dlsite.ts, dlwatcher.ts API 回應的 zod schema 與轉換
@@ -112,6 +115,7 @@ src/lib/tracking.ts, auto-track.ts, content-handlers.ts   追蹤清單、自動�
 src/lib/storage.ts, models.ts       storage 存取層、§5.3 資料模型
 src/lib/messages.ts                 訊息 schema 與來源檢查（快照測試鎖住）
 src/lib/rules.ts                    isOnSale、§6.1 通知規則引擎（純函式）
+src/lib/chart.ts                    走勢線段 → Chart.js 資料點與虛線旗標（純函式，不 import Chart.js）
 src/lib/notify.ts                   通知內容、chrome.notifications、點擊（§6.2）
 src/lib/ids.ts, nav.ts, selectors.ts, dates.ts, schema.ts
 src/components/                     WorkLink、NavLink、WorkImage

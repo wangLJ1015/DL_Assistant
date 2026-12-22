@@ -15,6 +15,7 @@ import {
 } from '../../lib/models';
 import { isOnSale } from '../../lib/rules';
 import { jstDate, localDate, nowIso } from '../../lib/dates';
+import { extPageUrl, openTab } from '../../lib/nav';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
 import { summarizeLowest } from '../../lib/history';
 import { readDailyAutoAdd, readItems, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
@@ -288,7 +289,17 @@ export function App() {
 
   return (
     <main className="w-[380px] p-3 text-sm text-gray-900">
-      <h1 className="mb-2 text-base font-bold">DL_Assistant</h1>
+      <div className="mb-2 flex items-center justify-between">
+        <h1 className="text-base font-bold">DL_Assistant</h1>
+        {/* 開啟儀表板（§3.4：開分頁只能用 nav.ts 的 openTab）。 */}
+        <button
+          type="button"
+          className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
+          onClick={() => void openTab(extPageUrl('dashboard'))}
+        >
+          開啟儀表板
+        </button>
+      </div>
       {dbOutdated && (
         <p role="alert" className="mb-2 rounded bg-amber-100 px-2 py-1 text-amber-900">
           擴充功能已更新，請關閉這個視窗再重新開啟。

@@ -114,6 +114,17 @@ export function newNotificationId(): string {
   return crypto.randomUUID();
 }
 
+/**
+ * §6.2 儀表板 `?n=` 篩選：`searchParams.getAll('n')` 必須剛好一個、長度 1～64（≤ 64；空字串也擋掉），
+ * 而且是 `recentNotifications` 裡存在的 ID，才回傳該通知；否則回 null（不篩選、不報錯）。
+ */
+export function resolveNotificationFilter(nValues: readonly string[], recent: readonly RecentNotification[]): RecentNotification | null {
+  if (nValues.length !== 1) return null;
+  const id = nValues[0]!;
+  if (id.length === 0 || id.length > 64) return null;
+  return recent.find((r) => r.notificationId === id) ?? null;
+}
+
 /** RecentNotification（§5.3）。text 是通知內文。 */
 export function toRecent(
   notificationId: string,

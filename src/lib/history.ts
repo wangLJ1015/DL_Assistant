@@ -50,6 +50,32 @@ export function summarizeLowest(history: HistoryRecord | undefined, log: readonl
   return out;
 }
 
+/** §6.2 等待建議的門檻：一年超過這麼多天在打折就提示「通常還會更便宜」。 */
+export const WAIT_SUGGEST_MIN_DISCOUNT_DAYS = 150;
+
+/**
+ * §6.2 等待建議：現價比史低高，而且這個作品一年有超過 150 天在打折 → 「通常還會更便宜」。
+ * `discountDaysLastYear` 只在 DLWatcher 使用中、而且有資料時才傳進來（呼叫端判斷）。
+ */
+export function shouldSuggestWait(currentPrice: number, bestLowest: number | undefined, discountDaysLastYear: number | undefined): boolean {
+  return (
+    bestLowest !== undefined &&
+    currentPrice > bestLowest &&
+    discountDaysLastYear !== undefined &&
+    discountDaysLastYear > WAIT_SUGGEST_MIN_DISCOUNT_DAYS
+  );
+}
+
+/** 最後一次查得到（status 為空）的時間；都查不到時回傳 undefined（§11：儀表板顯示「最後成功查價時間」）。 */
+export function lastAvailableAt(log: readonly PriceLogEntry[]): string | undefined {
+  let best: string | undefined;
+  for (const e of log) {
+    if (e.status !== undefined) continue;
+    if (best === undefined || e.lastSeenAt > best) best = e.lastSeenAt;
+  }
+  return best;
+}
+
 /** 走勢圖的一段（§3.6）。price 為 null：查不到（不畫價格）。 */
 export interface TrendSegment {
   from: string;

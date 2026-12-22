@@ -79,8 +79,12 @@ const jsFiles = files.filter((f) => f.endsWith('.js'));
 
 if (files.some((f) => f.endsWith('.map'))) fail('source maps must not be shipped');
 
-/** 套件內建的說明網址（不會被請求，只是字串）。 */
-const ALLOWED_DOC_HOSTS = new Set(['react.dev', 'json-schema.org', 'www.w3.org']);
+/**
+ * 套件內建的說明網址（不會被請求，只是字串）。CSP 的 connect-src 只允許兩個 DLsite／DLWatcher 路徑與 'self'，
+ * 即使有程式想連這些網域也會被瀏覽器擋住；這份清單只是讓打包掃描不把這些字串當成可疑網域。
+ * - github.com：date-fns 在 unicode token 錯誤訊息裡放的說明連結（M5）。
+ */
+const ALLOWED_DOC_HOSTS = new Set(['react.dev', 'json-schema.org', 'www.w3.org', 'github.com']);
 const ALLOWED_HOSTS = new Set(['www.dlsite.com', 'img.dlsite.jp', 'dlwatcher.com']);
 
 for (const file of jsFiles) {

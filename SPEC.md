@@ -1,6 +1,6 @@
 # DL_Assistant 專案規格書
 
-> 版本：v0.16（草案，依 M4 審查修正）　日期：2026-11-24
+> 版本：v0.18（草案，M5 儀表板）　日期：2026-12-22
 > 一句話說明：Chrome 擴充功能。把 DLsite 加入購物車的作品自動列入追蹤，定時查價、顯示史低與價格走勢，出現優惠時跳出通知；也能隨時查任一作品的史低，並依你手上的優惠券算出最划算的買法。
 >
 > 變更紀錄見 [CHANGELOG.md](CHANGELOG.md)。規格分成四個檔案，章節編號跨檔案沿用：
@@ -40,7 +40,7 @@
 | F4 | 定時查價 | 每 6 小時批次查詢 DLsite 現價（可在設定調整，最短 1 小時） | P0 |
 | F5 | 史低與歷史 | 從 DLWatcher 取得史低、特價紀錄和每年走勢，一天最多更新一次；設定頁可以關閉 DLWatcher，只用自己的查價紀錄 | P0 |
 | F6 | 優惠通知 | 依通知規則（§6）跳出 Windows 通知。點擊後，單一作品開啟作品頁；多件合併的通知開啟 `dashboard.html?n=<notificationId>`，儀表板從 `recentNotifications` 讀出這則通知的作品並篩選（網址裡不放作品編號） | P0 |
-| F7 | 儀表板 | 追蹤清單表格（現價、原價、折扣、史低、距史低差距、折扣截止）＋單一作品的價格走勢圖＋最近的通知 | P0 |
+| F7 | 儀表板 | 追蹤清單表格（現價、原價、折扣、史低、距史低差距、折扣截止）＋單一作品的價格走勢圖＋最近的通知；popup 提供「開啟儀表板」按鈕（`openTab(extPageUrl('dashboard'))`，§3.4） | P0 |
 | F8 | 作品頁徽章 | 已追蹤的作品：在 DLsite 作品頁的價格區塊下方用**本機資料**顯示「史低 ¥xxx（期間）」和「追蹤中」狀態，並標示「資料來源：DL_Assistant」。未追蹤的作品只顯示「查史低」按鈕（F12）。徽章本身不發任何網路請求 | P1 |
 | F9 | Popup | 點擊擴充功能圖示，顯示目前有優惠的追蹤作品摘要和最近的通知 | P1 |
 | F10 | 匯出 | 追蹤清單與查價紀錄匯出成 JSON（§3.7）。**匯入移到第二階段**：匯入要處理惡意檔案、合併與預覽，規則多、v1 用處小 | P2 |
@@ -632,7 +632,7 @@ GET https://www.dlsite.com/home/mypage/coupon/list/ajax
 | 語言 | **TypeScript** | 兩個 API 都是非官方的，型別加上 schema 驗證能及早抓出格式變動 |
 | UI | **React** | 儀表板有表格、篩選、圖表，用元件寫比較好維護；預設跳脫可以防 XSS |
 | 樣式 | **Tailwind CSS** | 快速做出儀表板版面，不用另外寫 CSS 檔 |
-| 圖表 | **Chart.js**（＋`chartjs-adapter-date-fns`） | 階梯折線圖很適合畫價格走勢，輕量、文件完整 |
+| 圖表 | **Chart.js**（＋`chartjs-adapter-date-fns`、`date-fns` 3） | 階梯折線圖很適合畫價格走勢，輕量、文件完整 |
 | 資料驗證 | **zod** | 驗證 API 回應，欄位變動時明確報錯 |
 | 本機儲存 | `chrome.storage.local`（設定、清單、快照）＋ **IndexedDB**（`lib/db.ts` 自己包一層 Promise，存歷史與查價紀錄） | 小資料用 storage 比較簡單；歷史資料量較大，放 IndexedDB。只用到幾個操作，不另外加 `idb` 套件（少一個執行期相依套件，§11）；測試用 `fake-indexeddb`（devDependency） |
 | 排程 | `chrome.alarms` | MV3 service worker 會休眠，只能用 alarms 喚醒 |
@@ -668,7 +668,7 @@ DL_Assistant/
 │  ├─ entrypoints/
 │  │  ├─ background.ts          # 排程、查價佇列、通知、唯一的 storage 寫入者
 │  │  ├─ dlsite-content.ts      # 偵測加入購物車、購物車 DOM、作品頁徽章、優惠券同步（不用 React，import 白名單見 §3.2.5；用 defineUnlistedScript，理由見 §3.2.5）
-│  │  ├─ popup/                 # 優惠摘要、查詢這個作品、立即同步、最近的通知
+│  │  ├─ popup/                 # 優惠摘要、查詢這個作品、立即同步、最近的通知、開啟儀表板
 │  │  ├─ dashboard/             # 儀表板（表格＋走勢圖＋最近的通知）
 │  │  ├─ planner/               # 購買試算頁面
 │  │  └─ lookup/                # 右鍵查史低的小視窗（F13）
@@ -728,7 +728,7 @@ DL_Assistant/
 | M2 自動追蹤（✅ 2026-11-23，v0.11 依審查修正；以照實測結構寫的假頁面驗證，真實 DLsite 與登入狀態的端到端未測） | content script（原生 DOM、import 白名單）偵測加入購物車、購物車 DOM 同步、訊息白名單與來源檢查 | 在 DLsite 加入購物車後，追蹤清單自動多一筆；非 `isTrusted` 的點擊不會加入；content script 打包檔不含 `react`、`storage.local`；content script 的 DOM lint 範例都報錯；content script 的 `track` 計入每日上限；訊息來源的拒絕案例與 `setSettings` 多餘欄位被拒絕的測試通過 |
 | M3 史低（✅ 2026-11-23，v0.14 依審查修正；走勢圖本身在 M5 畫，M3 完成的是走勢資料 `buildTrend()` 與它的測試；popup 顯示史低與 DLWatcher 開關） | DLWatcher 串接、歷史資料存 IndexedDB、自己的 `priceLog`、合理性檢查、查價佇列與退避、定時查價（`check` alarm） | 每個追蹤作品都有史低和期間；在設定關閉 DLWatcher 後，史低與走勢改用自己的紀錄；查價途中 service worker 被終止，重啟後能接著做；「可買 → 查不到 ×3 → 可買（同價）」得到 3 筆紀錄；「關瀏覽器 3 天、前後同價」得到 2 筆紀錄，中間畫虛線；DLWatcher 合理性檢查的 4 個不通過案例（`lowest` 過高、過低、`start > end`、走勢點超出 0～1）都保留舊資料 |
 | M4 通知（✅ 2026-11-24，v0.16 依審查修正；商品 API 是 CDP 回應的假資料。系統通知用 `chrome.notifications.getAll()` 確認有建立，headless 沒有實際看到 Windows 通知的畫面；點擊通知 CDP 做不到，開啟的網址只有單元測試；合併通知開啟的 `dashboard.html` 在 M5 才有） | §6.1 的處理步驟（接在 M3 的查價流程上）、去重、一批一次寫入、DLWatcher 自動暫停的系統通知（§3.6） | 作品打折時收到一次通知；回到原價後再次打折會再通知；§6.1 列出的所有測試情境通過（含查不到一次不重發、一批多件合併成一則、暫停恢復） |
-| M5 儀表板 | 表格、走勢圖、等待建議、最近的通知 | 一頁看完所有追蹤作品的價格狀況；`dashboard.html?n=` 帶不存在的 ID 時不篩選、不報錯 |
+| M5 儀表板（✅ 2026-12-22，v0.18 依審查修正；商品 API 與 DLWatcher 全由 CDP 回應假資料，`verify:m5` 在 Chrome 159 上 8/8 通過；走勢圖確認有畫出線條、沒有拋錯，虛線只有資料轉換的單元測試，沒有在畫面上驗證；列內的設定目標價／暫停／重新查價／移除沒有在儀表板上實機點過；「儀表板大量載入作品圖片是否被 DLsite 限流」仍未確認，見 verification.md） | 表格、走勢圖、等待建議、最近的通知；在列內設定目標價／暫停／重新查價／移除（§2 F3） | 一頁看完所有追蹤作品的價格狀況；`dashboard.html?n=` 帶不存在的 ID 時不篩選、不報錯 |
 | M6 作品頁徽章與臨時查詢 | 作品頁史低徽章、「查史低」按鈕、popup 查詢、右鍵選單與 `lookup.html` | 未追蹤的作品也查得到史低，而且追蹤清單沒有多出東西；開啟 10 個作品頁（含未追蹤），開發者工具的網路面板裡擴充功能沒有發出任何請求 |
 | M7 優惠券同步 | content script 呼叫優惠券 API、`requestCouponSync` 與同步鎖、立即同步、到期提醒 | 在任一 DLsite 頁面觸發同步後，擴充功能裡的券和「マイページ → クーポン管理」顯示的一致；`[]`、全部解析失敗、未登入三種情況本機的券都保留；重複送同一個 `syncToken` 被拒絕；連按「立即同步」只發一次請求；未登入時 1 小時內不重試；`pendingManual` 過期後不能略過 6 小時 |
 | M8 購買試算 | 先確認 WXT 能打包 Web Worker；§12 最佳化演算法、試算頁面、比較表 | 用 10 件作品＋3～5 張券（含一次性券）測試，結果和暴力窮舉一致；1 張可重複使用券配 4 件作品得到 1 單；`k′ > 8` 的反例選到效益最大的券；實測 n = 15、`k′` = 0／4／8 的計算時間並記錄 |
@@ -759,7 +759,7 @@ DL_Assistant/
 | 優惠券 API 改版 | 同步失敗或讀錯券 | 逐筆驗證；同步後顯示券數量與無法解析的張數讓你核對；只有至少一張券解析成功才取代本機資料 |
 | 誤觸帳號操作 | 改到帳號狀態 | §3.4：唯一的 `apiGet`、路徑完全比對、只有 `couponList` 帶 cookie；導覽只能用 `buildWorkUrl` 與 `nav.ts` 常數；注入 UI 不放網址；行為測試 |
 | 供應鏈攻擊 | 被入侵的 npm 套件在擴充功能裡執行 | §7.2：lockfile、`strictDepBuilds`、`minimumReleaseAge`、`trustPolicy`、`pnpm audit`、打包結果掃描 |
-| 擴充功能頁面或 background 的相依套件被入侵 | 導覽不受 CSP 約束，惡意程式能以登入狀態開啟領券等帳號網址；§3.4 的四層防線只檢查我們自己的原始碼 | §7.2 供應鏈規則（lockfile、`minimumReleaseAge`、`trustPolicy`）；擴充功能頁面的執行期相依套件維持最少（React、Chart.js、zod；IndexedDB 自己包，不用 `idb`），新增要改規格；打包掃描。第二階段評估用 `declarativeNetRequest` 擋下擴充功能發起的 `/home/mypage/coupon` 導覽（§10.3） |
+| 擴充功能頁面或 background 的相依套件被入侵 | 導覽不受 CSP 約束，惡意程式能以登入狀態開啟領券等帳號網址；§3.4 的四層防線只檢查我們自己的原始碼 | §7.2 供應鏈規則（lockfile、`minimumReleaseAge`、`trustPolicy`）；擴充功能頁面的執行期相依套件維持最少（React、Chart.js 與它的日期轉接套件 `chartjs-adapter-date-fns`／`date-fns`、zod；IndexedDB 自己包，不用 `idb`），新增要改規格；打包掃描。第二階段評估用 `declarativeNetRequest` 擋下擴充功能發起的 `/home/mypage/coupon` 導覽（§10.3） |
 | content script 的相依套件被入侵 | content script 的請求不受擴充功能 CSP 約束，惡意程式能以登入狀態對帳號端點發請求 | §3.2.5：content script 最小化（不用 React 等）、import 白名單、打包套件差異檢查；§7.2 打包路徑掃描 |
 
 ---
