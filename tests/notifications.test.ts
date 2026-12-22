@@ -2,7 +2,8 @@
 // §3.6 DLWatcher 自動暫停的系統通知。商品 API 由 apiGet 的 mock 回應，DLWatcher 一律 404。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
-import type { TrackedItem } from '../src/lib/models';
+import type { RecentNotification, TrackedItem } from '../src/lib/models';
+import { resolveNotificationFilter } from '../src/lib/notify';
 
 const apiGet = vi.fn();
 vi.mock('../src/lib/api/endpoints', () => ({ apiGet: (...args: unknown[]) => apiGet(...args) }));
@@ -631,5 +632,33 @@ describe('§6.2 text helpers', () => {
       true,
     );
     expect(mixed).toEqual({ title: 'DL_Assistant：低於目標價、即將截止', message: '2 個追蹤作品有新的優惠', rules: ['target', 'ending'] });
+  });
+});
+
+describe('§6.2 resolveNotificationFilter（儀表板 ?n= 篩選）', () => {
+  const mk = (id: string): RecentNotification => ({
+    notificationId: id,
+    ids: ['RJ01014447'],
+    rules: ['sale'],
+    text: 't',
+    at: '2026-11-27T00:00:00.000Z',
+  });
+  const recent = [mk('11111111-2222-3333-4444-555555555555'), mk('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee')];
+
+  it('剛好一個、存在的 ID → 回傳該通知', () => {
+    expect(resolveNotificationFilter(['11111111-2222-3333-4444-555555555555'], recent)).toBe(recent[0]);
+  });
+  it('不存在的 ID → null（不篩選、不報錯）', () => {
+    expect(resolveNotificationFilter(['does-not-exist'], recent)).toBeNull();
+  });
+  it('n 不只一個 → null', () => {
+    expect(resolveNotificationFilter(['11111111-2222-3333-4444-555555555555', 'x'], recent)).toBeNull();
+  });
+  it('沒有 n → null', () => {
+    expect(resolveNotificationFilter([], recent)).toBeNull();
+  });
+  it('空字串或長度超過 64 → null', () => {
+    expect(resolveNotificationFilter([''], recent)).toBeNull();
+    expect(resolveNotificationFilter(['a'.repeat(65)], recent)).toBeNull();
   });
 });
