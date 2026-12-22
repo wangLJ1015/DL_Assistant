@@ -40,3 +40,10 @@ export const CONTENT_SCRIPT_EXCLUDE_MATCHES = [
 export const CONTENT_SCRIPT_RUN_AT = 'document_start';
 /** src/entrypoints/dlsite-content.ts 的打包結果。 */
 export const CONTENT_SCRIPT_FILE = 'dlsite-content.js';
+
+/**
+ * §3.2.5：content script 打包檔不能含 CSS 的 url()、@import、image-set()（會以 DLsite 頁面的身分發出請求）。
+ * 兩種 JS 寫法不算：`new URL(...)`，以及 zod 的方法定義 `url(e){…}`、`base64url(e){…}`（M7 起 content script 用到 zod）。
+ * 只放過「括號裡是單一識別字、後面緊接 {」：CSS 的 url(x) 後面接 { 是無效的宣告，不會載入任何東西。
+ */
+export const CSS_FETCH_RE = /(?<!new\s+)url\s*\((?!\s*[\w$]+\s*\)\s*\{)|@import|image-set\s*\(/i;

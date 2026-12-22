@@ -3,6 +3,7 @@ import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { handleContentMessage } from '../lib/content-handlers';
 import { handleContextMenuClick, installContextMenu } from '../lib/context-menu';
+import { clearCoupons, setCouponReserved, syncCouponsNow } from '../lib/coupons/sync';
 import { lookupWork } from '../lib/lookup';
 import { classifyMessage, type ExtMessage, type SenderLike, type WriteReply } from '../lib/messages';
 import { ensureSchedule, handleAlarm } from '../lib/queue';
@@ -34,8 +35,12 @@ async function handleExt(msg: ExtMessage): Promise<Reply> {
       return updateSettings(msg.partial);
     case 'resumeDlwatcher':
       return resumeDlwatcher();
-    default:
-      return { ok: false, reason: 'notImplemented' };
+    case 'syncCouponsNow':
+      return syncCouponsNow();
+    case 'clearCoupons':
+      return clearCoupons();
+    case 'setCouponReserved':
+      return setCouponReserved(msg.key, msg.reserved);
   }
 }
 

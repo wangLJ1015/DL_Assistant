@@ -29,12 +29,18 @@ import {
   RULE_STATE_KEY_MAX,
   RULE_STATE_MAX,
   WORK_RULES,
+  couponSchema,
+  couponSyncStateSchema,
+  type Coupon,
+  type CouponSyncState,
   notifiedKeySchema,
   recentNotificationSchema,
   ruleStateSchema,
   type RecentNotification,
   type RuleState,
 } from './models';
+
+import { MAX_COUPONS } from './schema';
 
 export const STORAGE_KEYS = {
   settings: 'settings',
@@ -52,6 +58,9 @@ export const STORAGE_KEYS = {
   ruleState: 'ruleState',
   notified: 'notified',
   recentNotifications: 'recentNotifications',
+  coupons: 'coupons',
+  couponSync: 'couponSync',
+  lastManualSyncAt: 'lastManualSyncAt',
 } as const;
 
 /** storage 讀回的陣列逐筆驗證，失敗的丟棄；以作品編號為 key 放進 Map（§3.2.3）。 */
@@ -244,6 +253,33 @@ export function pruneNotified(m: Map<string, string>, nowMs: number): Map<string
   return new Map([...m.entries()].filter(([, at]) => nowMs - isoToMs(at) < NOTIFIED_TTL_MS));
 }
 
+// ---- 優惠券（§5.3、§5.4）----
+
+/** 持有的券，以 key 為索引，順序同 API。逐筆驗證，不符的丟棄。 */
+export async function readCoupons(): Promise<Map<string, Coupon>> {
+  const got = await browser.storage.local.get(STORAGE_KEYS.coupons);
+  const raw: unknown = got[STORAGE_KEYS.coupons];
+  const out = new Map<string, Coupon>();
+  if (!Array.isArray(raw)) return out;
+  for (const v of raw.slice(0, MAX_COUPONS)) {
+    const r = couponSchema.safeParse(v);
+    if (r.success && !out.has(r.data.key)) out.set(r.data.key, r.data);
+  }
+  return out;
+}
+
+export async function readCouponSync(): Promise<CouponSyncState> {
+  const got = await browser.storage.local.get(STORAGE_KEYS.couponSync);
+  const r = couponSyncStateSchema.safeParse(got[STORAGE_KEYS.couponSync]);
+  return r.success ? r.data : { invalidCount: 0 };
+}
+
+export async function readLastManualSyncAt(): Promise<string | undefined> {
+  const got = await browser.storage.local.get(STORAGE_KEYS.lastManualSyncAt);
+  const r = isoSchema.safeParse(got[STORAGE_KEYS.lastManualSyncAt]);
+  return r.success ? r.data : undefined;
+}
+
 // ---- 寫入（只在 background 使用）----
 
 /**
@@ -276,6 +312,9 @@ export interface StorePatch {
   ruleState?: Map<string, RuleState>;
   notified?: Map<string, string>;
   recentNotifications?: RecentNotification[];
+  coupons?: Map<string, Coupon>;
+  couponSync?: CouponSyncState;
+  lastManualSyncAt?: string;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -299,6 +338,9 @@ export async function writeStore(patch: StorePatch): Promise<void> {
   if (patch.ruleState) out[STORAGE_KEYS.ruleState] = [...patch.ruleState.entries()].slice(-RULE_STATE_MAX);
   if (patch.notified) out[STORAGE_KEYS.notified] = [...patch.notified.entries()].slice(-NOTIFIED_MAX).map(([key, at]) => ({ key, at }));
   if (patch.recentNotifications) out[STORAGE_KEYS.recentNotifications] = patch.recentNotifications.slice(0, RECENT_NOTIFICATIONS_MAX);
+  if (patch.coupons) out[STORAGE_KEYS.coupons] = [...patch.coupons.values()];
+  if (patch.couponSync) out[STORAGE_KEYS.couponSync] = patch.couponSync;
+  if (patch.lastManualSyncAt) out[STORAGE_KEYS.lastManualSyncAt] = patch.lastManualSyncAt;
   if (Object.keys(out).length > 0) await browser.storage.local.set(out);
 }
 
@@ -310,6 +352,8 @@ export const SESSION_KEYS = {
   seenDocuments: 'seenDocuments',
   rateCounters: 'rateCounters',
   lookupCache: 'lookupCache',
+  couponSyncLock: 'couponSyncLock',
+  pendingManual: 'pendingManual',
 } as const;
 
 const storageLockSchema = z.object({ ok: z.boolean(), at: isoSchema }).strict();

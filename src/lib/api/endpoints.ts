@@ -85,7 +85,9 @@ function detectRuntimeEnv(): RuntimeEnv {
   const g = globalThis as { location?: { origin?: string; protocol?: string } };
   const SWGS = (globalThis as { ServiceWorkerGlobalScope?: abstract new () => unknown }).ServiceWorkerGlobalScope;
   return {
-    isServiceWorker: typeof SWGS !== 'undefined' && globalThis instanceof SWGS,
+    // 先看 protocol：在 DLsite 頁面上，<form id="ServiceWorkerGlobalScope"> 會讓 SWGS 變成那個元素（DOM clobbering），
+    // instanceof 就會丟例外，頁面能讓優惠券同步失效。
+    isServiceWorker: g.location?.protocol === 'chrome-extension:' && typeof SWGS !== 'undefined' && globalThis instanceof SWGS,
     locationOrigin: g.location?.origin,
     locationProtocol: g.location?.protocol,
   };

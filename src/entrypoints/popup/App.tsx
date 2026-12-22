@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
+import { CouponPanel } from '../../components/CouponPanel';
 import { NavLink } from '../../components/NavLink';
 import { LookupPanel, useIsTracked } from '../../components/LookupPanel';
 import { WorkImage } from '../../components/WorkImage';
@@ -400,6 +401,7 @@ export function App() {
         ))}
       </ul>
       {data && data.items.length === 0 && <p className="mt-3 text-gray-500">還沒有追蹤任何作品。</p>}
+      <CouponPanel />
       {data && <DlwatcherSettings settings={data.settings} onError={(r) => setError(reasonText(r) ?? null)} />}
     </main>
   );

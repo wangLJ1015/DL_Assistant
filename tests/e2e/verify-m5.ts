@@ -239,6 +239,67 @@ async function main() {
       `banner=${badBanner} rows=${badRows} table=${badRendered}`,
     );
 
+    // ---- 5. 清單很長時，走勢圖要出現在展開的那一列下面、而且看得到（使用者回報：圖畫在整張表格下面，像是沒有圖）----
+    // 直接複製 storage 裡的作品，不經過 track：每件都等 DLWatcher 的請求間隔太久。
+    // WORKS[1] 在最上面、WORKS[0]（有 DLWatcher 走勢）排到最下面，中間的複本沒有任何價格資料
+    await evaluate(
+      cdp,
+      driver,
+      `chrome.storage.local.get('items').then(({ items }) => {
+        const at = (item, minutes) => ({ ...item, addedAt: new Date(Date.parse(item.addedAt) - minutes * 60000).toISOString() });
+        const src = items.find((i) => i.id === '${EXTRA}');
+        const copies = Array.from({ length: 12 }, (_, i) => at({ ...src, id: 'RJ020200' + String(i).padStart(2, '0'), title: '長清單 ' + i }, i + 1));
+        const out = items.map((i) => (i.id === '${WORKS[0]}' ? at(i, 600) : i));
+        return chrome.storage.local.set({ items: [...out, ...copies] });
+      })`,
+    );
+    const long = await openTab(`${EXT}/dashboard.html`);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 813, deviceScaleFactor: 1, mobile: false }, long);
+    await poll(async () => ((await rowCount(long)) >= 15 ? true : undefined), 15_000, 'long list rows');
+    /** 點某一件的「走勢」，回報圖是不是緊接在那一列下面、整張圖有沒有在視窗裡。 */
+    const expand = async (id: string) => {
+      await evaluate(cdp, long, `document.querySelector('tr[data-work-id="${id}"] button[aria-expanded="false"]').click(); true`);
+      await sleep(500);
+      return (await evaluate(
+        cdp,
+        long,
+        `(() => { const row = document.querySelector('tr[data-work-id="${id}"]'); const p = document.querySelector('[data-testid="trend-panel"]'); if (!p) return { panel: false }; const b = p.getBoundingClientRect(); const t = row.getBoundingClientRect(); return { panel: true, inRow: row.nextElementSibling?.contains(p) === true, visible: b.top >= 0 && b.bottom <= innerHeight, rowVisible: t.top >= 0, top: Math.round(b.top), bottom: Math.round(b.bottom), innerHeight, overflow: document.documentElement.scrollWidth - innerWidth }; })()`,
+      )) as { panel: boolean; inRow?: boolean; visible?: boolean; rowVisible?: boolean };
+    };
+    const firstOpen = await expand(WORKS[1]!);
+    if (process.env.M5_SCREENSHOT) {
+      await cdp.send('Page.bringToFront', {}, long);
+      const shot = (await cdp.send('Page.captureScreenshot', { format: 'png' }, long)) as { data: string };
+      writeFileSync(process.env.M5_SCREENSHOT.replace(/\.png$/, '-long.png'), Buffer.from(shot.data, 'base64'));
+    }
+    record(
+      '清單很長時，走勢圖緊接在展開的那一列下面，不用捲動就看得到（§2 F7）',
+      firstOpen.inRow === true && firstOpen.visible === true && firstOpen.rowVisible === true,
+      JSON.stringify(firstOpen),
+    );
+    note(
+      'scrollIntoView() 的回傳值',
+      String(await evaluate(cdp, long, `Object.prototype.toString.call(document.body.scrollIntoView({ block: 'nearest' }))`)),
+    );
+    // 視窗底部的那一列：展開後自動捲到看得到圖
+    const lastId = (await workIds(long)).at(-1)!;
+    const lastOpen = await expand(lastId);
+    record(
+      '展開最下面的一列，畫面會捲到看得到走勢圖（§2 F7）',
+      lastId === WORKS[0] && lastOpen.inRow === true && lastOpen.visible === true && lastOpen.rowVisible === true,
+      JSON.stringify(lastOpen),
+    );
+    // 沒有任何價格資料：說明原因，不留一塊空白的圖
+    const emptyOpen = await expand('RJ02020005');
+    record(
+      '還沒有走勢資料的作品顯示說明，不是空白的圖（§2 F7）',
+      emptyOpen.inRow === true && (await hasEl(long, '[data-testid="trend-empty"]')) && !(await hasEl(long, '[data-testid="trend-chart"]')),
+      JSON.stringify(emptyOpen),
+    );
+
+    const longErrors = pageErrors.filter((p) => p.sid === long);
+    record('在不同列之間切換走勢圖，頁面不拋錯', longErrors.length === 0, longErrors[0]?.text.slice(0, 160) ?? 'none');
+
     record(
       '沒有需要擋下的對外請求（商品 API、DLWatcher 全部由 CDP 回應）',
       realRequests.length === 0,

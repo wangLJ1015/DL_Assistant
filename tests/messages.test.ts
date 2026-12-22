@@ -9,6 +9,7 @@ import {
   isContentSender,
   isExtPageSender,
   lookupReplySchema,
+  shouldSyncReplySchema,
   toContentMessageSchema,
   type SenderLike,
 } from '../src/lib/messages';
@@ -85,6 +86,10 @@ describe('message schemas', () => {
       badgeInfo: z.toJSONSchema(badgeInfoReplySchema, { unrepresentable: 'any' }),
       lookup: z.toJSONSchema(lookupReplySchema, { unrepresentable: 'any' }),
     }).toMatchSnapshot();
+  });
+
+  it('the reply of shouldSyncCoupons is locked by snapshot (M7)', () => {
+    expect(z.toJSONSchema(shouldSyncReplySchema, { unrepresentable: 'any' })).toMatchSnapshot();
   });
 
   it('routes the same type by sender group', () => {

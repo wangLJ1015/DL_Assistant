@@ -82,6 +82,20 @@ const BRAND_SYNTAX = [
 /** §5.5：只有 src/lib/dates.ts 可以用單一參數的 new Date(x)。 */
 const DATE_SYNTAX = [sel(`NewExpression[callee.name='Date'][arguments.length=1]`, '§5.5：日期請用 lib/dates.ts')];
 
+/** §3.2.1：只有 src/lib/text.ts 可以解析 HTML（輸出純文字）。 */
+const HTML_PARSE_SYNTAX = [
+  sel(`NewExpression[callee.name='DOMParser']`, '§3.2.1：HTML 轉文字只能用 lib/text.ts 的 htmlToText()'),
+  sel(`MemberExpression[property.name=/^(DOMParser|parseFromString)$/]`, '§3.2.1：HTML 轉文字只能用 lib/text.ts 的 htmlToText()'),
+];
+/** §3.2.1：解析出的節點不能放進任何文件，text.ts 只能讀 textContent。 */
+const TEXT_FILE_SYNTAX = [
+  sel(
+    `CallExpression[callee.property.name=/^(append|appendChild|prepend|before|after|insertBefore|insertAdjacentElement|replaceWith|replaceChild|replaceChildren|importNode|adoptNode|cloneNode)$/]`,
+    '§3.2.1：解析出的節點不能放進任何文件',
+  ),
+  sel(`MemberExpression[property.name=/^(innerHTML|outerHTML|getAttribute)$/]`, '§3.2.1：只能讀 textContent'),
+];
+
 /** 全部檔案都適用。 */
 const COMMON_SYNTAX = [
   sel(`MemberExpression[property.name=/^on(Message|Connect)External$/]`, '§3.2.4：禁止 onMessageExternal／onConnectExternal'),
@@ -267,7 +281,7 @@ export default tseslint.config(
       'react/jsx-props-no-spreading': ['error', { html: 'enforce', custom: 'ignore' }],
       'no-restricted-imports': ['error', { paths: JSX_RUNTIME_PATHS }],
       // §3.4 第 3 層、§5.5、§3.2.3、§3.2.4
-      'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX),
+      'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX, HTML_PARSE_SYNTAX),
       'no-restricted-globals': ['error', ...FETCH_GLOBAL, ...NET_GLOBALS, ...NAV_GLOBALS],
       'no-restricted-properties': ['error', ...NET_PROPS, ...DATE_PROPS],
     },
@@ -285,18 +299,23 @@ export default tseslint.config(
   // 唯一可以導覽的檔案
   {
     files: ['src/lib/nav.ts'],
-    rules: { 'no-restricted-syntax': syntax(DATE_SYNTAX, COMMON_SYNTAX) },
+    rules: { 'no-restricted-syntax': syntax(DATE_SYNTAX, COMMON_SYNTAX, HTML_PARSE_SYNTAX) },
   },
   // buildWorkUrl 產生品牌型別
   {
     files: ['src/lib/ids.ts'],
-    rules: { 'no-restricted-syntax': syntax(NAV_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX) },
+    rules: { 'no-restricted-syntax': syntax(NAV_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX, HTML_PARSE_SYNTAX) },
+  },
+  // 唯一可以用 DOMParser 的檔案
+  {
+    files: ['src/lib/text.ts'],
+    rules: { 'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX, TEXT_FILE_SYNTAX) },
   },
   // 唯一可以解析日期字串的檔案
   {
     files: ['src/lib/dates.ts'],
     rules: {
-      'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, COMMON_SYNTAX),
+      'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, COMMON_SYNTAX, HTML_PARSE_SYNTAX),
       'no-restricted-properties': ['error', ...NET_PROPS],
     },
   },
@@ -309,7 +328,7 @@ export default tseslint.config(
   {
     files: CONTENT_FILES,
     rules: {
-      'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX, CONTENT_SYNTAX),
+      'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX, HTML_PARSE_SYNTAX, CONTENT_SYNTAX),
       'no-restricted-globals': ['error', ...FETCH_GLOBAL, ...NET_GLOBALS, ...NAV_GLOBALS, ...CONTENT_GLOBALS],
       'no-restricted-imports': [
         'error',

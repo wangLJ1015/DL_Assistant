@@ -73,7 +73,8 @@ export function TrendChart({ trend }: { trend: Trend }) {
 
   return (
     <div className="relative h-64 w-full">
-      <canvas ref={canvasRef} data-testid="trend-chart" />
+      {/* absolute：canvas 的寬度不能撐開表格的儲存格，否則視窗縮小時圖不會跟著縮 */}
+      <canvas ref={canvasRef} className="absolute inset-0" data-testid="trend-chart" />
     </div>
   );
 }

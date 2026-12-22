@@ -35,6 +35,10 @@ export const REASON_TEXT: Record<string, string> = {
   backoff: 'DLsite 暫時無法連線，稍後會自動重試',
   notTracked: '這個作品不在追蹤清單裡',
   paused: '這個作品已暫停追蹤',
+  syncing: '同步進行中，請稍後再試',
+  noDlsiteTab: '請先開啟（或重新整理）任一 DLsite 頁面再同步',
+  notEmpty: '同步狀態已經改變，沒有清空',
+  unknownCoupon: '這張券已經不在了',
 };
 export const reasonText = (reason: string) =>
   REASON_TEXT[reason] ?? (/^http\d+$/.test(reason) ? `DLsite 回應錯誤（${reason.slice(4)}）` : REASON_TEXT.failed);

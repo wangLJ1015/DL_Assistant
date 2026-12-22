@@ -146,12 +146,6 @@ describe('track from a content script', () => {
   });
 });
 
-describe('not implemented yet', () => {
-  it('shouldSyncCoupons (M7)', async () => {
-    expect(await handleContentMessage({ type: 'shouldSyncCoupons' }, sender(WORK))).toEqual({ ok: false, reason: 'notImplemented' });
-  });
-});
-
 describe('work page messages only concern that page (M6, §3.2.4)', () => {
   it.each(['badgeInfo', 'lookup', 'track'] as const)('%s for another work or from another page is rejected', async (type) => {
     for (const url of [workUrl('RJ123456'), CART, 'https://www.dlsite.com/home/'])

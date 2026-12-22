@@ -90,6 +90,13 @@ describe('lint fixtures', () => {
       'tests/lint-fixtures/content/chrome-alias-storage.ts',
       'tests/lint-fixtures/content/chrome-computed-storage.ts',
       'tests/lint-fixtures/content/import-sibling-entry.ts',
+      // v0.21（M7）
+      'tests/lint-fixtures/ts/dom-parser.ts',
+      'tests/lint-fixtures/ts/dom-parser-global.ts',
+      'tests/lint-fixtures/ts/text-append-node.ts',
+      'tests/lint-fixtures/ts/text-inner-html.ts',
+      'tests/lint-fixtures/content/import-models.ts',
+      'tests/lint-fixtures/content/import-coupon-sync.ts',
     ];
     for (const r of required) expect(covered.has(r), r).toBe(true);
   });

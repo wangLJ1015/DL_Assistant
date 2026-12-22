@@ -107,6 +107,8 @@ async function main() {
 
   /** 除了假頁面本身以外的所有請求（擴充功能與頁面的都算）。 */
   let requests: string[] = [];
+  /** 優惠券同步（F14）的請求另外算：開任何 DLsite 頁面都可能觸發，和徽章無關。回覆未登入，1 小時內不重試。 */
+  let couponRequests = 0;
   const unexpected: string[] = [];
 
   try {
@@ -145,6 +147,11 @@ async function main() {
       }
       if (u.pathname === '/favicon.ico') {
         reply(404, 'text/plain', '');
+        return;
+      }
+      if (u.host === 'www.dlsite.com' && u.pathname === '/home/mypage/coupon/list/ajax') {
+        couponRequests++;
+        reply(302, 'text/html', '', [{ name: 'Location', value: 'https://www.dlsite.com/home/login' }]);
         return;
       }
       requests.push(`${u.host}${u.pathname}`);
@@ -298,9 +305,9 @@ async function main() {
     for (const id of all) badges.set(id, await waitBadge(tabs.get(id)!));
     await sleep(2000); // 有遲到的請求的話，這時也該出現了
     record(
-      '開啟 10 個作品頁（3 件已追蹤、7 件未追蹤）都有徽章，而且擴充功能沒有發出任何請求（§9 M6 完成標準）',
-      [...badges.values()].every(Boolean) && requests.length === 0,
-      `徽章=${[...badges.values()].filter(Boolean).length}/10；請求=${requests.join(', ') || 0}`,
+      '開啟 10 個作品頁（3 件已追蹤、7 件未追蹤）都有徽章，除了優惠券同步（最多一次，F14）沒有發出任何請求（§9 M6 完成標準）',
+      [...badges.values()].every(Boolean) && requests.length === 0 && couponRequests <= 1,
+      `徽章=${[...badges.values()].filter(Boolean).length}/10；請求=${requests.join(', ') || 0}；優惠券 ${couponRequests} 次`,
     );
     const first = badges.get(TRACKED[0]!);
     const other = badges.get(UNTRACKED[0]!);
@@ -656,7 +663,11 @@ async function main() {
       told.join('｜') || '沒有提示',
     );
 
-    record('沒有預期外的對外請求', unexpected.length === 0, unexpected.slice(0, 3).join(' | ') || 'none');
+    record(
+      '沒有預期外的對外請求；未登入時優惠券最多請求一次（F14）',
+      unexpected.length === 0 && couponRequests <= 1,
+      `${unexpected.slice(0, 3).join(' | ') || 'none'}；優惠券 ${couponRequests} 次`,
+    );
   } finally {
     await closeChrome(child, cdp);
     await sleep(500);

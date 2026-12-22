@@ -13,9 +13,10 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | M3 史低（DLWatcher、IndexedDB 歷史、自己的 priceLog、查價佇列與退避、`check` alarm 定時查價） | ✅ 完成，依審查修正（v0.14），PR #1 已合併 |
 | M4 通知（規則引擎、去重、一批一次寫入再通知、DLWatcher 自動暫停通知、`setPaused`／`setTarget`） | ✅ 完成，依審查修正（v0.16），PR #2 已合併 |
 | M5 儀表板（表格、走勢圖、等待建議、最近的通知、`dashboard.html?n=` 篩選、列內管理） | ✅ 完成，依審查修正（v0.18），PR #3 已合併；走勢圖用 Chart.js |
-| M6 作品頁徽章與臨時查詢（徽章、「查史低」、popup 查詢、右鍵選單與 `lookup.html`） | ✅ 完成，依審查修正（v0.20），分支 `m6-badge-lookup` |
-| **M7 優惠券同步** | **下一個要做的**。完成標準見 SPEC.md §9 的 M7 列 |
-| M8～M9 | 未開始（購買試算、匯出與 popup 摘要） |
+| M6 作品頁徽章與臨時查詢（徽章、「查史低」、popup 查詢、右鍵選單與 `lookup.html`） | ✅ 完成，依審查修正（v0.20），PR #4 已合併 |
+| M7 優惠券同步（content script 呼叫優惠券 API、同步鎖、立即同步、到期提醒、儀表板的券清單） | ✅ 實作完成（v0.21），分支 `m7-coupon-sync`；還沒有審查，也還沒有用登入的帳號核對 |
+| **M8 購買試算** | **下一個要做的**。完成標準見 SPEC.md §9 的 M8 列 |
+| M9 | 未開始（匯出與 popup 摘要） |
 
 - 規格版本：看 SPEC.md 第 3 行；每一版改了什麼看 CHANGELOG.md 最上面幾條。
 - `main` 在 GitHub（`wangLJ1015/DL_Assistant`）。CI（`.github/workflows/ci.yml`）在 push 與 PR 時跑格式、lint、型別、單元測試、建置、manifest 檢查。
@@ -34,6 +35,7 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | `CHANGELOG.md` | 每一版的變更摘要 |
 
 - 碰到徽章或臨時查詢：SPEC.md §3.5、§3.6 最後幾條、§4.1（共用請求時段），security.md §3.2.4、§3.2.5。
+- 碰到優惠券：SPEC.md §2 F14、§5.3（`Coupon`、`CouponSyncState`）、§5.4、§6 的 `couponExpiring`，security.md §3.2.1、§3.2.4、§3.4。
 - 碰到儀表板：SPEC.md §2 F7、§3.6（史低並列、走勢圖的虛線）、§6.2（`dashboard.html?n=` 的檢查、等待建議、最近的通知）、§5.3，security.md §3.2.2、§3.4（連結與圖片元件）。
 - 碰到通知：SPEC.md §6、§6.1（規則引擎在 `lib/rules.ts`，單元測試照步驟寫）、§6.2（`lib/notify.ts`）、§4.2（一批一次寫入再通知）。
 - 碰到 content script：security.md §3.2.4、§3.2.5（規則很多，改之前一定要讀）。
@@ -51,6 +53,7 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m3     # M3 實機驗證�
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m4     # M4 實機驗證（通知＋強制結束 Chrome 的寫入一致性，約 2 分鐘，不連網；M4_PART=notify 或 atomic 只跑一半）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m5     # M5 實機驗證（儀表板，不到 1 分鐘，不連網；M5_SCREENSHOT=<png 路徑> 另存畫面）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m6     # M6 實機驗證（徽章與臨時查詢，約 1 分鐘，不連網；M6_SCREENSHOT=<資料夾> 另存畫面）
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m7     # M7 實機驗證（優惠券同步，約 15 秒，不連網；M7_SCREENSHOT=<資料夾> 另存畫面）
 node tests/e2e/check-context-menu.ts                           # 原生右鍵選單（Windows 桌面，會跳出 Chrome 視窗約 20 秒，不連網）
 ```
 
@@ -95,10 +98,13 @@ node tests/e2e/check-context-menu.ts                           # 原生右鍵選
 - **storage**：只有 background 寫入，所有讀改寫都經過 `writeQueue`。`storage.local` 用 `setAccessLevel('TRUSTED_CONTEXTS')` 鎖住，失敗會記在 `storage.session` 的 `storageLock`。讀回的資料一律再跑 zod 驗證。
 - **對外請求**：`apiGet(key, params)` → `assertAllowed()` 完全比對 origin、path、參數。CSP 的 `connect-src` 寫到路徑。DLsite 的 WAF 對奇怪的參數回 403 HTML。
 - **退避的「波」**（`queue.ts` 的 `waves`、`Slot`，M6 審查）：送請求一律先 `acquireSlot()`，回傳 null 就不能送；記錄結果時把 slot 一起傳進去，同一波的失敗才不會重複計算。DLWatcher 只能經過 `requestDlwatcher()`（同一件同時只有一個請求）。
+- **優惠券**（M7）：請求只由 content script 發（`src/content/coupons.ts`），要不要同步只由 background 決定（`requestCouponSync()`）。任何一頁 DLsite 都可能觸發一次，所以開 DLsite 假頁面的實機驗證腳本都要回應 `/home/mypage/coupon/list/ajax`。券適不適用某件作品用 `couponAppliesTo()`，M8 沿用。
+- **zod 4 的 `z.unknown()` 會要求鍵存在**：外部資料裡可以省略的欄位要寫 `.optional()`。
 - **加入追蹤**：每一種加入方式都要經過 `startTracking()`（它會先試 `adoptLookup()`），不要直接呼叫 `requestChecks()`。
 - **導覽**：開分頁、連結只能用 `lib/nav.ts`、`WorkLink`、`NavLink`（品牌型別 `DlsiteNavUrl`／`ExtPageUrl`）；圖片只能用 `WorkImage`。ESLint 強制。
 - **日期**：只能在 `lib/dates.ts` 解析；DLsite 的時間是 JST、沒有年份（§5.5）。
 - **實機驗證**：Chrome 137 起正式版不支援 `--load-extension`，改用 CDP 的 `Extensions.loadUnpacked` 加 `--enable-unsafe-extension-debugging`。WXT 會在 `generateBundle` 之後再改寫檔案，需要最終檔案內容時用 `writeBundle`。
+- **`useEffect` 的箭頭函式要用大括號**（v0.22 踩到）：Chrome 159 的 `scrollIntoView()` 回傳 Promise，寫成 `useEffect(() => el.scrollIntoView())` 會被 React 當成清理函式呼叫，整頁當掉，而 TypeScript 看不出來。
 - **Windows 環境**：`.gitattributes` 強制 LF。bash 的 heredoc 遇到反斜線、反引號很容易壞，複雜的檔案修改用 Edit 工具或寫成腳本檔再執行。
 - **反斜線 u 的跳脫寫法會被工具換成真的字元**（M4 踩到）：用 Write、Edit 或 heredoc 寫 U+2028、U+202E 這類字元的跳脫寫法時，檔案裡常常變成實際的字元，而 U+2028 放在 regex 字面裡是語法錯誤（§6.2 特別警告過）。寫完要用 node 以 `String.fromCharCode()` 檢查或替換；測試裡要用這些字元就寫 `String.fromCharCode(0x202e)`。
 - **WXT 的 `public/` 在專案根目錄**（不是 `src/public`）：圖示在 `public/icon/`。新增檔案後要 `wxt prepare`，`browser.runtime.getURL()` 的型別才認得。
@@ -114,7 +120,7 @@ src/entrypoints/dlsite-content.ts   content script 入口（F1、F2）
 src/entrypoints/popup/              popup（React）
 src/entrypoints/dashboard/          儀表板頁面（React＋Chart.js，M5）：表格、走勢圖、等待建議、最近的通知
 src/entrypoints/lookup/             右鍵查史低的小視窗 lookup.html（M6）
-src/content/                        content script 的邏輯（原生 DOM）：cart.ts（F1、F2）、badge.ts（F8、F12 徽章）
+src/content/                        content script 的邏輯（原生 DOM）：cart.ts（F1、F2）、badge.ts（F8、F12 徽章）、coupons.ts（F14 請求）、sync-now.ts
 src/lib/api/endpoints.ts            apiGet、assertAllowed、端點表；唯一可以 fetch 的檔案
 src/lib/api/dlsite.ts, dlwatcher.ts API 回應的 zod schema 與轉換
 src/lib/price-check.ts, queue.ts    查價流程、查價佇列與退避（§4.1）
@@ -125,12 +131,14 @@ src/lib/messages.ts                 訊息 schema 與來源檢查（快照測試
 src/lib/lookup.ts                   臨時查史低的快取與查詢、加入追蹤時轉存 adoptLookup()（M6）
 src/lib/recheck-cooldown.ts          重新查價的 10 分鐘冷卻（recheck 與 lookup 共用）
 src/lib/badge-info.ts, rate-limit.ts, context-menu.ts   badgeInfo 的回覆、每分鐘上限、右鍵選單（background 專用）
+src/lib/coupons/                    優惠券（M7）：parse.ts（content script）、sync.ts（background）、eligibility.ts、expiring.ts、status.ts（純函式）
+src/lib/text.ts                     htmlToText（唯一用 DOMParser 的地方，content script 專用）
 src/lib/rules.ts                    isOnSale、§6.1 通知規則引擎（純函式）
 src/lib/chart.ts                    走勢線段 → Chart.js 資料點與虛線旗標（純函式，不 import Chart.js）
 src/lib/notify.ts                   通知內容、chrome.notifications、點擊（§6.2）
 src/lib/ids.ts, nav.ts, selectors.ts, dates.ts, schema.ts
 src/lib/ext-client.ts               擴充功能頁面送訊息的共用函式
-src/components/                     WorkLink、NavLink、WorkImage、LookupPanel
+src/components/                     WorkLink、NavLink、WorkImage、LookupPanel、CouponPanel
 scripts/manifest-policy.ts          權限、CSP、content script 設定的唯一來源
 scripts/check-manifest.ts           manifest 與打包結果檢查
 eslint.config.js                    安全規則（每條都有 lint fixture）
@@ -142,6 +150,7 @@ tests/e2e/                          CDP 實機驗證腳本
 - `minimum_chrome_version` 是 120，但 `setAccessLevel` 只在 Chrome 157、158 實測過（2026-11-24 `verify:chrome` 在 158 通過）。使用者用的是自動更新的最新版 Chrome（目前 158），曾考慮把下限改成 157，還沒決定。
 - M2 沒在真的 DLsite（尤其登入狀態）上端到端測過；登入後才出現的帳號頁路徑、按「購入手続きへ」之後的付款頁網址還沒確認。
 - 徽章沒有在登入狀態、也沒有在手機版（`-touch`）頁面上實際看過；真正的 popup 視窗沒有測過（只測過開在分頁裡的 `popup.html`）。
+- M7 的優惠券同步沒有用登入的帳號測過：要請使用者在自己的 Chrome 載入擴充功能，核對儀表板的券和「マイページ → クーポン管理」是否一致（verification.md「優惠券 API」）。不要為了核對去要使用者的登入資料，也不要打開 `/home/mypage/coupon`。
 - 從 DLsite 購物車刪除作品**不會**取消追蹤：這是使用者確認過的行為（§2 F1），不是 bug。
 - 其他各里程碑的待確認項目見 `docs/verification.md` 裡的「未確認」。
 
