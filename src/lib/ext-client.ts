@@ -1,0 +1,40 @@
+// 擴充功能頁面（popup、儀表板、lookup.html）共用：送訊息給 background、操作失敗的說明文字。
+import { browser } from 'wxt/browser';
+import type { ExtMessage, LookupReply, WriteReply } from './messages';
+
+export async function send(msg: ExtMessage): Promise<WriteReply> {
+  try {
+    const reply = (await browser.runtime.sendMessage(msg)) as WriteReply | undefined;
+    return reply ?? { ok: false, reason: 'noReply' };
+  } catch {
+    return { ok: false, reason: 'failed' };
+  }
+}
+
+export async function sendLookup(id: string): Promise<LookupReply> {
+  try {
+    const reply = (await browser.runtime.sendMessage({ type: 'lookup', id } satisfies ExtMessage)) as LookupReply | undefined;
+    return reply ?? { ok: false, reason: 'failed' };
+  } catch {
+    return { ok: false, reason: 'failed' };
+  }
+}
+
+export const REASON_TEXT: Record<string, string> = {
+  limit: '追蹤清單已達 1,000 件上限',
+  invalidId: '作品編號格式不正確',
+  noReply: '背景程式沒有回應，請稍後再試',
+  failed: '操作失敗，請稍後再試',
+  network: '連不上 DLsite，請稍後再試',
+  tooLarge: 'DLsite 回應異常',
+  unparsable: 'DLsite 回應異常',
+  notObject: 'DLsite 回應異常',
+  invalidData: 'DLsite 回傳的資料格式不符',
+  cooldown: '10 分鐘內已經重新查價過，請稍後再試',
+  queued: '已排入查價佇列，稍後會自動查價',
+  backoff: 'DLsite 暫時無法連線，稍後會自動重試',
+  notTracked: '這個作品不在追蹤清單裡',
+  paused: '這個作品已暫停追蹤',
+};
+export const reasonText = (reason: string) =>
+  REASON_TEXT[reason] ?? (/^http\d+$/.test(reason) ? `DLsite 回應錯誤（${reason.slice(4)}）` : REASON_TEXT.failed);

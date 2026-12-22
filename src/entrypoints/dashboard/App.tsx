@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { browser } from 'wxt/browser';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
-import type { ExtMessage, WriteReply } from '../../lib/messages';
+import type { ExtMessage } from '../../lib/messages';
 import {
   NOT_FOUND_SUGGEST_REMOVE,
   type HistoryRecord,
@@ -16,6 +16,7 @@ import {
 } from '../../lib/models';
 import { isOnSale } from '../../lib/rules';
 import { localDate, localMonthDayTime } from '../../lib/dates';
+import { REASON_TEXT, reasonText, send } from '../../lib/ext-client';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
 import { buildTrend, isDlwatcherActive, lastAvailableAt, shouldSuggestWait, summarizeLowest } from '../../lib/history';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
@@ -79,30 +80,6 @@ function useDashboardData(): { data: Data | null; dbOutdated: boolean } {
   }, []);
   return { data, dbOutdated };
 }
-
-async function send(msg: ExtMessage): Promise<WriteReply> {
-  try {
-    const reply = (await browser.runtime.sendMessage(msg)) as WriteReply | undefined;
-    return reply ?? { ok: false, reason: 'noReply' };
-  } catch {
-    return { ok: false, reason: 'failed' };
-  }
-}
-
-const REASON_TEXT: Record<string, string> = {
-  limit: '追蹤清單已達 1,000 件上限',
-  invalidId: '作品編號格式不正確',
-  noReply: '背景程式沒有回應，請稍後再試',
-  failed: '操作失敗，請稍後再試',
-  network: '連不上 DLsite，請稍後再試',
-  cooldown: '10 分鐘內已經重新查價過，請稍後再試',
-  queued: '已排入查價佇列，稍後會自動查價',
-  backoff: 'DLsite 暫時無法連線，稍後會自動重試',
-  notTracked: '這個作品不在追蹤清單裡',
-  paused: '這個作品已暫停追蹤',
-};
-const reasonText = (reason: string) =>
-  REASON_TEXT[reason] ?? (/^http\d+$/.test(reason) ? `DLsite 回應錯誤（${reason.slice(4)}）` : REASON_TEXT.failed);
 
 const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
 

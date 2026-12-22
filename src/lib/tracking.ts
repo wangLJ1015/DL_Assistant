@@ -1,22 +1,14 @@
 // 追蹤清單的加入／移除與查價（background 專用）。
 // 查價本身排進 §4.1 的佇列（queue.ts），請求、寫入與通知規則（§6.1）在 price-check.ts。
-import { isoToMs, nowIso } from './dates';
+import { nowIso } from './dates';
 import { isWorkId } from './ids';
+import { adoptLookup, readLookupCache } from './lookup';
 import { MAX_TRACKED_ITEMS, WORK_RULES, type Settings, type TrackedItem } from './models';
 import type { WriteReply } from './messages';
 import { enqueueDlwatcher, kick, rescheduleCheck, requestChecks } from './queue';
+import { claimRecheckInQueue, releaseRecheck, type CooldownClaim } from './recheck-cooldown';
 import { ruleStateKey, targetStateFor } from './rules';
-import {
-  RECHECK_COOLDOWN_MS,
-  readItems,
-  readRecheckAt,
-  readRuleState,
-  readSettings,
-  readSnapshots,
-  readUntracked,
-  writeQueue,
-  writeStore,
-} from './storage';
+import { readItems, readRuleState, readSettings, readSnapshots, readUntracked, writeQueue, writeStore } from './storage';
 
 export type TrackSource = TrackedItem['source'];
 
@@ -53,18 +45,39 @@ export async function trackItem(id: string, source: TrackSource, opts: TrackOpti
     await writeStore({ items, ...(hadTombstone ? { untracked } : {}) });
     return { ok: true, check: true };
   });
-  if (reply.ok && reply.check) {
-    // 查價結果透過 storage.onChanged 更新畫面；失敗時畫面顯示「還沒有價格」與「重新查價」。
-    const job = requestChecks([id], { awaitProduct: opts.awaitPrice, dlwatcher: true }).catch(() => undefined);
-    if (opts.awaitPrice) await job;
-  }
+  if (reply.ok && reply.check) await startTracking([id], opts);
   return reply.ok ? { ok: true } : reply;
 }
 
-/** content script 自動加入的作品：排進佇列，不等結果。 */
-export function checkNewItems(ids: readonly string[]): void {
+/**
+ * 剛加入追蹤的作品（任何來源）取得第一次的價格：24 小時內臨時查過史低就直接用那次的結果（§3.6），其他的整批排進查價佇列。
+ * 每一種加入方式都要經過這裡：查史低時 DLWatcher 的 23 小時額度已經用掉，不轉存的話史低要隔天才拿得到（M6 審查）。
+ * 查價結果透過 storage.onChanged 更新畫面；失敗時畫面顯示「還沒有價格」與「重新查價」。
+ */
+export async function startTracking(ids: readonly string[], opts: TrackOptions = {}): Promise<void> {
   if (ids.length === 0) return;
-  void requestChecks(ids, { dlwatcher: true }).catch((e: unknown) => console.warn('[DL_Assistant] 自動加入後的查價失敗', e));
+  const cached = await readLookupCache().catch(() => new Map<string, unknown>());
+  const adopted: string[] = [];
+  const rest: string[] = [];
+  for (const id of ids) {
+    const ok =
+      cached.has(id) &&
+      (await adoptLookup(id).catch((e: unknown) => {
+        console.error('[DL_Assistant] 查詢結果轉存失敗，改成重新查價', e);
+        return false;
+      }));
+    (ok ? adopted : rest).push(id);
+  }
+  if (adopted.length > 0) {
+    // 查詢時沒拿到 DLWatcher 的資料（關閉、失敗）才會真的再查；23 小時內請求過的會略過
+    await enqueueDlwatcher(adopted, { front: true });
+    void kick();
+  }
+  if (rest.length === 0) return;
+  // 沒有 awaitPrice 時只等寫進佇列，不等請求
+  await requestChecks(rest, { awaitProduct: opts.awaitPrice, dlwatcher: true }).catch((e: unknown) => {
+    console.warn('[DL_Assistant] 加入追蹤後的查價失敗', e);
+  });
 }
 
 export async function untrackItem(id: string): Promise<WriteReply> {
@@ -149,33 +162,16 @@ export async function refreshPrices(ids: readonly string[]): Promise<RefreshResu
  * 這次沒有真的送出請求（排隊中、退避中）時把冷卻還回去，使用者稍後可以再按。
  */
 export async function recheck(ids: readonly string[]): Promise<WriteReply> {
-  const due = await writeQueue(async (): Promise<{ id: string; at: string }[] | WriteReply> => {
-    const [items, recheckAt] = await Promise.all([readItems(), readRecheckAt()]);
+  const due = await writeQueue(async (): Promise<CooldownClaim[] | WriteReply> => {
+    const items = await readItems();
     if (!ids.every((id) => items.has(id))) return { ok: false, reason: 'notTracked' };
     if (ids.some((id) => items.get(id)?.paused)) return { ok: false, reason: 'paused' };
-    const now = Date.now();
-    const due = [...new Set(ids)].filter((id) => {
-      const last = recheckAt.get(id);
-      return !last || now - isoToMs(last) >= RECHECK_COOLDOWN_MS;
-    });
-    if (due.length === 0) return { ok: false, reason: 'cooldown' };
-    const at = nowIso();
-    for (const id of due) {
-      recheckAt.delete(id);
-      recheckAt.set(id, at);
-    }
-    await writeStore({ recheckAt });
-    return due.map((id) => ({ id, at }));
+    const claims = await claimRecheckInQueue(ids);
+    return claims.length > 0 ? claims : { ok: false, reason: 'cooldown' };
   });
   if (!Array.isArray(due)) return due;
   const r = await refreshPrices(due.map((d) => d.id));
-  if (!r.ok && (r.reason === 'queued' || r.reason === 'backoff')) {
-    await writeQueue(async () => {
-      const recheckAt = await readRecheckAt();
-      for (const d of due) if (recheckAt.get(d.id) === d.at) recheckAt.delete(d.id);
-      await writeStore({ recheckAt });
-    });
-  }
+  if (!r.ok && (r.reason === 'queued' || r.reason === 'backoff')) await releaseRecheck(due);
   if (!r.ok) return r;
   return r.invalid > 0 ? { ok: false, reason: 'invalidData' } : { ok: true };
 }

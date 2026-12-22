@@ -308,6 +308,8 @@ export async function writeStore(patch: StorePatch): Promise<void> {
 export const SESSION_KEYS = {
   storageLock: 'storageLock',
   seenDocuments: 'seenDocuments',
+  rateCounters: 'rateCounters',
+  lookupCache: 'lookupCache',
 } as const;
 
 const storageLockSchema = z.object({ ok: z.boolean(), at: isoSchema }).strict();

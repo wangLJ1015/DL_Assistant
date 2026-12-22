@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { isWorkId } from './ids';
 import { intIn } from './schema';
-import { rulesSchema } from './models';
+import { historyRecordSchema, isoSchema, priceSnapshotSchema, rulesSchema } from './models';
 
 const workId = z.string().refine(isWorkId, { message: 'invalid work id' });
 
@@ -74,8 +74,49 @@ export const toContentMessageSchema = z.discriminatedUnion('type', [z.object({ t
 export type ToContentMessage = z.infer<typeof toContentMessageSchema>;
 
 // ---- 回覆 ----
+// badgeInfo 與 lookup 的回覆也寫成 schema：形狀用快照測試鎖住（§3.2.4），單元測試用它們檢查實際的回覆。
+// 送出與接收時不再驗證一次（兩端都是擴充功能自己的程式）。
 
 export type WriteReply = { ok: true } | { ok: false; reason: string };
+
+const lowestPeriod = { price: z.number().int().min(0), start: isoSchema, end: isoSchema };
+/** `badgeInfo` 的史低：DLWatcher 的要標示取得時間，自己的紀錄要標示從哪天開始（§3.6）。 */
+const badgeLowestSchema = z.discriminatedUnion('source', [
+  z.object({ ...lowestPeriod, source: z.literal('dlwatcher'), fetchedAt: isoSchema }).strict(),
+  z.object({ ...lowestPeriod, source: z.literal('own'), since: isoSchema }).strict(),
+]);
+export type BadgeLowest = z.infer<typeof badgeLowestSchema>;
+/** `hidden`：設定關閉了徽章（Settings.showBadge），content script 什麼都不插入。 */
+export const badgeInfoReplySchema = z.union([
+  z.object({ hidden: z.literal(true) }).strict(),
+  z.object({ tracked: z.literal(false) }).strict(),
+  z.object({ tracked: z.literal(true), paused: z.boolean(), lowest: badgeLowestSchema.optional() }).strict(),
+]);
+export type BadgeInfoReply = z.infer<typeof badgeInfoReplySchema>;
+
+/**
+ * 臨時查詢沒有 DLWatcher 資料的原因。disabled：使用者關閉或自動暫停；recent：23 小時內請求過、但手上沒有資料
+ * （沒有這件作品、資料不能用、或已經不在，分不出是哪一種）；notFound：確定 DLWatcher 沒有這件作品；failed：暫時查不到。
+ */
+export const HISTORY_NOTES = ['disabled', 'recent', 'notFound', 'failed'] as const;
+export type HistoryNote = (typeof HISTORY_NOTES)[number];
+
+export const lookupReplySchema = z.discriminatedUnion('ok', [
+  z
+    .object({
+      ok: z.literal(true),
+      work: z.object({ title: z.string(), imageUrl: z.string(), site: z.string() }).strict(),
+      snapshot: priceSnapshotSchema,
+      history: historyRecordSchema.nullable(),
+      /** history 為 null 時的原因。 */
+      historyNote: z.enum(HISTORY_NOTES).optional(),
+      fetchedAt: isoSchema,
+    })
+    .strict(),
+  /** paused：已追蹤、暫停中，而且還沒有價格（恢復追蹤才會查價）。 */
+  z.object({ ok: z.literal(false), reason: z.enum(['rateLimited', 'notFound', 'failed', 'paused']) }).strict(),
+]);
+export type LookupReply = z.infer<typeof lookupReplySchema>;
 
 // ---- 來源檢查 ----
 

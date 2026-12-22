@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { __regexForTest, buildWorkUrl, isWorkId, normalizeImageUrl, normalizeSite, SITES, workIdFromUrl } from '../src/lib/ids';
+import {
+  __regexForTest,
+  buildWorkUrl,
+  isWorkId,
+  normalizeImageUrl,
+  normalizeSite,
+  SITES,
+  workIdFromSearch,
+  workIdFromUrl,
+} from '../src/lib/ids';
 
 describe('isWorkId', () => {
   it.each(['RJ123456', 'RJ01014447', 'RE01234567', 'BJ123456', 'VJ01234567'])('accepts %s', (id) => {
@@ -60,6 +69,9 @@ describe('workIdFromUrl', () => {
     ['https://www.dlsite.com/home/work/=/product_id/RJ01014447.html/?locale=ja_JP', 'RJ01014447'],
     ['https://www.dlsite.com/home/work/=/product_id/RJ01014447', 'RJ01014447'],
     ['https://www.dlsite.com/home/work/=/product_id/RJ01014447.html#top', 'RJ01014447'],
+    // 手機版（2026-12-22 實測）
+    ['https://www.dlsite.com/home-touch/work/=/product_id/RJ01014447.html', 'RJ01014447'],
+    ['https://www.dlsite.com/girls-pro-touch/work/=/product_id/VJ01014447.html', 'VJ01014447'],
   ])('%s → %s', (url, id) => {
     expect(workIdFromUrl(url)).toBe(id);
   });
@@ -73,11 +85,21 @@ describe('workIdFromUrl', () => {
     'https://www.dlsite.com/home/work/=/product_id/RJ010144478.html', // 9 碼
     'https://www.dlsite.com/home/work/=/product_id/RJ01014447x.html',
     'https://www.dlsite.com/x/home/work/=/product_id/RJ01014447.html',
+    'https://www.dlsite.com/a-b-c-d/work/=/product_id/RJ01014447.html',
+    'https://www.dlsite.com/home-/work/=/product_id/RJ01014447.html',
     'https://www.dlsite.com/home/mypage/coupon',
     'not a url',
     'javascript:alert(1)',
   ])('rejects %s', (url) => {
     expect(workIdFromUrl(url)).toBeUndefined();
+  });
+});
+
+describe('workIdFromSearch (lookup.html?id=…)', () => {
+  it('takes exactly one valid id', () => {
+    expect(workIdFromSearch('?id=RJ01014447')).toBe('RJ01014447');
+    for (const s of ['', '?id=', '?id=RJ1', '?id=RJ01014447&id=RJ123456', '?ID=RJ01014447', '?id=javascript:alert(1)', '?id=RJ01014447%0A'])
+      expect(workIdFromSearch(s)).toBeUndefined();
   });
 });
 
@@ -107,6 +129,8 @@ describe('§3.2.6 regex ReDoS', () => {
     'RJ' + '1'.repeat(100_000),
     '/a/work/=/product_id/' + 'A'.repeat(100_000),
     '/' + 'a-'.repeat(50_000),
+    '/' + 'a'.repeat(100_000),
+    '/a-' + 'a'.repeat(50_000) + '-' + 'a'.repeat(50_000),
     '/a/work/=/product_id/RJ' + '1'.repeat(100_000) + '!',
   ];
   for (const [name, re] of Object.entries(__regexForTest)) {

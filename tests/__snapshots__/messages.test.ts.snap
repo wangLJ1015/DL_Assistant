@@ -534,3 +534,438 @@ exports[`message schemas > are locked by snapshot (adding a message must update 
   },
 }
 `;
+
+exports[`message schemas > replies of badgeInfo and lookup are locked by snapshot too (M6 review) 1`] = `
+{
+  "badgeInfo": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "anyOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "hidden": {
+            "const": true,
+            "type": "boolean",
+          },
+        },
+        "required": [
+          "hidden",
+        ],
+        "type": "object",
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "tracked": {
+            "const": false,
+            "type": "boolean",
+          },
+        },
+        "required": [
+          "tracked",
+        ],
+        "type": "object",
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "lowest": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "type": "string",
+                  },
+                  "fetchedAt": {
+                    "type": "string",
+                  },
+                  "price": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                  "source": {
+                    "const": "dlwatcher",
+                    "type": "string",
+                  },
+                  "start": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "price",
+                  "start",
+                  "end",
+                  "source",
+                  "fetchedAt",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "end": {
+                    "type": "string",
+                  },
+                  "price": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                  "since": {
+                    "type": "string",
+                  },
+                  "source": {
+                    "const": "own",
+                    "type": "string",
+                  },
+                  "start": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "price",
+                  "start",
+                  "end",
+                  "source",
+                  "since",
+                ],
+                "type": "object",
+              },
+            ],
+          },
+          "paused": {
+            "type": "boolean",
+          },
+          "tracked": {
+            "const": true,
+            "type": "boolean",
+          },
+        },
+        "required": [
+          "tracked",
+          "paused",
+        ],
+        "type": "object",
+      },
+    ],
+  },
+  "lookup": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "oneOf": [
+      {
+        "additionalProperties": false,
+        "properties": {
+          "fetchedAt": {
+            "type": "string",
+          },
+          "history": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "curve": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "date": {
+                          "type": "string",
+                        },
+                        "ratio": {
+                          "maximum": 1,
+                          "minimum": 0,
+                          "type": "number",
+                        },
+                      },
+                      "required": [
+                        "date",
+                        "ratio",
+                      ],
+                      "type": "object",
+                    },
+                    "maxItems": 5000,
+                    "type": "array",
+                  },
+                  "discountDaysLastYear": {
+                    "maximum": 366,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                  "divergent": {
+                    "const": true,
+                    "type": "boolean",
+                  },
+                  "fetchedAt": {
+                    "type": "string",
+                  },
+                  "id": {
+                    "type": "string",
+                  },
+                  "lowest": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "end": {
+                            "type": "string",
+                          },
+                          "price": {
+                            "maximum": 1000000,
+                            "minimum": 0,
+                            "type": "integer",
+                          },
+                          "start": {
+                            "type": "string",
+                          },
+                        },
+                        "required": [
+                          "price",
+                          "start",
+                          "end",
+                        ],
+                        "type": "object",
+                      },
+                      {
+                        "type": "null",
+                      },
+                    ],
+                  },
+                  "regularPrice": {
+                    "maximum": 1000000,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                  "saleCount": {
+                    "maximum": 1000000,
+                    "minimum": 0,
+                    "type": "integer",
+                  },
+                  "sales": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "end": {
+                          "type": "string",
+                        },
+                        "price": {
+                          "maximum": 1000000,
+                          "minimum": 0,
+                          "type": "integer",
+                        },
+                        "rate": {
+                          "maximum": 100,
+                          "minimum": 0,
+                          "type": "integer",
+                        },
+                        "start": {
+                          "type": "string",
+                        },
+                      },
+                      "required": [
+                        "price",
+                        "rate",
+                        "start",
+                        "end",
+                      ],
+                      "type": "object",
+                    },
+                    "maxItems": 50,
+                    "type": "array",
+                  },
+                },
+                "required": [
+                  "id",
+                  "lowest",
+                  "sales",
+                  "curve",
+                  "regularPrice",
+                  "fetchedAt",
+                ],
+                "type": "object",
+              },
+              {
+                "type": "null",
+              },
+            ],
+          },
+          "historyNote": {
+            "enum": [
+              "disabled",
+              "recent",
+              "notFound",
+              "failed",
+            ],
+            "type": "string",
+          },
+          "ok": {
+            "const": true,
+            "type": "boolean",
+          },
+          "snapshot": {
+            "additionalProperties": false,
+            "properties": {
+              "available": {
+                "type": "boolean",
+              },
+              "campaignId": {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string",
+              },
+              "checkedAt": {
+                "type": "string",
+              },
+              "couponFacts": {
+                "additionalProperties": false,
+                "properties": {
+                  "customGenres": {
+                    "items": {
+                      "maxLength": 100,
+                      "type": "string",
+                    },
+                    "maxItems": 200,
+                    "type": "array",
+                  },
+                  "noReduction": {
+                    "type": "boolean",
+                  },
+                  "siteId": {
+                    "maxLength": 30,
+                    "type": "string",
+                  },
+                  "workType": {
+                    "maxLength": 20,
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "siteId",
+                  "workType",
+                  "customGenres",
+                  "noReduction",
+                ],
+                "type": "object",
+              },
+              "discountEnd": {
+                "type": "string",
+              },
+              "discountEndStale": {
+                "const": true,
+                "type": "boolean",
+              },
+              "discountRate": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer",
+              },
+              "episode": {
+                "additionalProperties": false,
+                "properties": {
+                  "key": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string",
+                  },
+                  "startedAt": {
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "key",
+                  "startedAt",
+                ],
+                "type": "object",
+              },
+              "id": {
+                "type": "string",
+              },
+              "isDiscount": {
+                "type": "boolean",
+              },
+              "officialPrice": {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "integer",
+              },
+              "pointRate": {
+                "maximum": 100,
+                "minimum": 0,
+                "type": "integer",
+              },
+              "price": {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "integer",
+              },
+            },
+            "required": [
+              "id",
+              "available",
+              "price",
+              "officialPrice",
+              "isDiscount",
+              "discountRate",
+              "pointRate",
+              "couponFacts",
+              "checkedAt",
+            ],
+            "type": "object",
+          },
+          "work": {
+            "additionalProperties": false,
+            "properties": {
+              "imageUrl": {
+                "type": "string",
+              },
+              "site": {
+                "type": "string",
+              },
+              "title": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "title",
+              "imageUrl",
+              "site",
+            ],
+            "type": "object",
+          },
+        },
+        "required": [
+          "ok",
+          "work",
+          "snapshot",
+          "history",
+          "fetchedAt",
+        ],
+        "type": "object",
+      },
+      {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "const": false,
+            "type": "boolean",
+          },
+          "reason": {
+            "enum": [
+              "rateLimited",
+              "notFound",
+              "failed",
+              "paused",
+            ],
+            "type": "string",
+          },
+        },
+        "required": [
+          "ok",
+          "reason",
+        ],
+        "type": "object",
+      },
+    ],
+  },
+}
+`;

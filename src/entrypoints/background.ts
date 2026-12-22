@@ -2,9 +2,12 @@ import '../lib/zod-setup';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { handleContentMessage } from '../lib/content-handlers';
+import { handleContextMenuClick, installContextMenu } from '../lib/context-menu';
+import { lookupWork } from '../lib/lookup';
 import { classifyMessage, type ExtMessage, type SenderLike, type WriteReply } from '../lib/messages';
 import { ensureSchedule, handleAlarm } from '../lib/queue';
 import { handleNotificationClick } from '../lib/notify';
+import { takeRate } from '../lib/rate-limit';
 import { lockStorageToTrustedContexts } from '../lib/storage';
 import { recheck, resumeDlwatcher, setPaused, setTarget, trackItem, untrackItem, updateSettings } from '../lib/tracking';
 
@@ -21,6 +24,9 @@ async function handleExt(msg: ExtMessage): Promise<Reply> {
       return setPaused(msg.id, msg.paused);
     case 'setTarget':
       return setTarget(msg.id, msg.price);
+    case 'lookup':
+      if (!(await takeRate('lookupExt'))) return { ok: false, reason: 'rateLimited' };
+      return lookupWork(msg.id);
     case 'recheck':
       // §3.2.4：放進 productInfo 佇列（照樣套用間隔與退避），同一件作品 10 分鐘內只重新查價一次。
       return recheck(msg.ids);
@@ -47,6 +53,7 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
     void lockStorageToTrustedContexts();
     void ensureSchedule().catch(logError('排程檢查失敗'));
+    void installContextMenu().catch(logError('右鍵選單建立失敗'));
   });
   browser.runtime.onStartup.addListener(() => {
     void lockStorageToTrustedContexts();
@@ -55,6 +62,11 @@ export default defineBackground(() => {
 
   browser.alarms.onAlarm.addListener((alarm) => {
     void handleAlarm(alarm.name).catch(logError('alarm 處理失敗'));
+  });
+
+  // F13：對作品連結按右鍵 →「查史低」。
+  browser.contextMenus.onClicked.addListener((info) => {
+    void handleContextMenuClick(info).catch(logError('右鍵選單處理失敗'));
   });
 
   // §6.2：點擊通知。網址由 background 依 recentNotifications 自己組。

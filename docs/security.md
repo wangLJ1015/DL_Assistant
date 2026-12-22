@@ -21,7 +21,7 @@ DLsite 頁面是已登入的狀態，DLWatcher 是第三方網站，優惠券說
 - 外部資料不准放進 `href`、`src`、`srcset`、`style`、`action`、`formaction` 和 `on*` 屬性。
 - **作品編號**：統一用 `lib/ids.ts` 的 `isWorkId(s) = /^(RJ|RE|BJ|VJ)(\d{6}|\d{8})$/.test(s)`（前綴清單見 §10.3）。不用沒有錨定的 regex 掃整段字串。
 - **作品頁連結**：只用 `https://www.dlsite.com/${site}/work/=/product_id/${id}.html` 組出。`site` 必須是列舉值（`maniax`、`home`、`books`、`pro`、`soft`、`girls`、`girls-pro`、`girls-drama`、`bl`、`bl-pro`、`bl-drama`、`appx`；2026-11-23 實測，§10.3），取 API 的 `site_id`，不在列舉內就用 `maniax`（實測 `maniax` 路徑也能開 `home` 的作品）；`id` 必須通過 `isWorkId()`。`comic` 會轉址到站外（`www.comipo.app`），**不列入**。
-- **從網址取作品編號**（F1、F13）：先 `new URL(url)`，要求 `protocol === 'https:'` 且 `host === 'www.dlsite.com'`，再用 `^/[a-z]+(-[a-z]+)?/(work|announce)/=/product_id/([A-Z]{2}\d{6,8})(\.html)?(/|$)` 比對 `pathname`，取出的編號再過 `isWorkId()`。其他網址一律不處理。（分站名稱可能含一個連字號，例如 `girls-pro`、`bl-drama`，M1 實測；手機版 `touch` 作品頁的網址格式仍待確認，見 §10.3。）
+- **從網址取作品編號**（F1、F13）：先 `new URL(url)`，要求 `protocol === 'https:'` 且 `host === 'www.dlsite.com'`，再用 `^/[a-z]+(-[a-z]+){0,2}/(work|announce)/=/product_id/([A-Z]{2}\d{6,8})(\.html)?(/|$)` 比對 `pathname`，取出的編號再過 `isWorkId()`。其他網址一律不處理。（分站名稱可能含連字號，例如 `girls-pro`、`bl-drama`，M1 實測；手機版再加 `-touch`，例如 `home-touch`、`girls-pro-touch`，所以最多兩個，M6 實測，見 §10.3。）
 - **圖片**：`//` 開頭的協定相對網址先補 `https:`（否則在擴充功能頁面會變成 `chrome-extension://img.dlsite.jp/...`），再用 `new URL()` 解析，要求 `origin === 'https://img.dlsite.jp'` 且 `username`、`password` 為空。不符的一律換成內建的預設圖。擴充功能頁面的圖片只能用 `components/WorkImage.tsx` 顯示：它在顯示前再跑一次 `normalizeImageUrl()`（storage 讀回的 `imageUrl` 只驗證長度），載入失敗也換成預設圖（inline SVG，不發請求），並設 `referrerPolicy="no-referrer"`。ESLint `react/forbid-elements` 在其他檔案禁止 `<img>`、`<picture>`、`<source>`、`<video>`、`<audio>`、`<image>`（v0.12）。DLWatcher 和匯入檔案裡的圖片網址一律不用。
 - **開啟網頁**（分頁、視窗、連結、通知點擊）的規則見 §3.4「導覽與資源載入」。
 - 擴充功能頁面的 CSP 在 MV3 預設值上再收緊（§7.1），讓瀏覽器擋住白名單以外的連線與圖片，作為 §3.4 的第二道防線。
@@ -60,7 +60,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
   - `setTarget {id, price?}`：`id` 必須在追蹤清單裡，`price` 用 `intIn(0, 1_000_000)`。
   - `setCouponReserved {key, reserved}`：`key` 必須是目前 `coupons` 裡的 key，長度 ≤ 300。
   - `recheck {ids}`：`ids` 都必須在追蹤清單裡，否則回 `{ ok: false, reason: 'notTracked' }`；有暫停中的作品回 `'paused'`。全部都在 10 分鐘冷卻內時回 `'cooldown'`；這次排不到（商品 API 在退避、這次喚醒的時間用完）時回 `'backoff'` 或 `'queued'`，作品留在佇列稍後自動查價，冷卻還回去（沒有送出請求就不算用掉）。
-- **回覆的形狀**（和請求一樣用快照測試鎖住）：
+- **回覆的形狀**（`badgeInfo`、`lookup` 的回覆在 `lib/messages.ts` 寫成 zod schema，和請求一樣用快照測試鎖住，單元測試也用它們檢查實際的回覆；`couponSyncResult.result` 是請求的一部分。`ShouldSyncReply` 在 M7 實作時補上）：
   ```ts
   // content script → background 的 couponSyncResult.result
   type CouponSyncResult =
@@ -69,19 +69,30 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
     | { status: 'failed'; httpStatus?: number }       // 例外、非 200、超過 1 MB、最外層不是陣列
     | { status: 'unparsable' };                       // JSON.parse 失敗
   // CouponInput = Coupon 去掉 key 與 syncedAt；background 重新驗證，重新產生 key 與 syncedAt
-  type BadgeInfoReply = { tracked: false } | { tracked: true; paused: boolean; lowest?: { price: number; start: string; end: string; source: 'dlwatcher' | 'own' } };
-  type LookupReply = { ok: true; snapshot: PriceSnapshot; history: HistoryRecord | null; fetchedAt: string } | { ok: false; reason: 'rateLimited' | 'notFound' | 'failed' };
+  type BadgeLowest = { price: number; start: string; end: string } & ({ source: 'dlwatcher'; fetchedAt: string } | { source: 'own'; since: string });
+  type BadgeInfoReply = { hidden: true } | { tracked: false } | { tracked: true; paused: boolean; lowest?: BadgeLowest };
+  type LookupReply =
+    | {
+        ok: true;
+        work: { title: string; imageUrl: string; site: string };
+        snapshot: PriceSnapshot;
+        history: HistoryRecord | null;
+        historyNote?: 'disabled' | 'recent' | 'notFound' | 'failed'; // history 為 null 時的原因（§3.5）
+        fetchedAt: string;
+      }
+    | { ok: false; reason: 'rateLimited' | 'notFound' | 'failed' | 'paused' }; // paused：已追蹤、暫停中又還沒有價格
   type ShouldSyncReply = { sync: false } | { sync: true; token: string };
   // 其他寫入類訊息一律回覆 { ok: true } 或 { ok: false; reason: string }
   ```
 - background 需要非同步回覆的訊息一律在監聽器裡 `return true` 並呼叫 `sendResponse()`，不依賴「回傳 Promise」（WXT 0.20 起不再預設使用 polyfill）。service worker 休眠時，訊息會喚醒它；監聽器在最上層同步註冊（§4.1），訊息不會遺失。
-- content script 送訊息時處理 `chrome.runtime.lastError` 與 `undefined` 回覆。擴充功能更新後，舊分頁的 content script 會失去連線（「Extension context invalidated」），這時不顯示徽章、不報錯，最多重試一次。
+- content script 送訊息時處理 `chrome.runtime.lastError` 與 `undefined` 回覆。擴充功能更新後，舊分頁的 content script 會失去連線（「Extension context invalidated」），這時不顯示徽章、不報錯，最多重試一次。徽章已經在頁面上時，按下按鈕沒有收到回覆就顯示「擴充功能可能剛更新過，請重新整理這個頁面」（v0.20）。
 
 - 擴充功能頁面的來源判斷**不用** `new URL(...).origin`（非特殊 scheme 依 URL 標準會得到 `"null"`，在測試環境就是如此），也不能用「有沒有 `sender.tab`」分辨（儀表板與 `lookup.html` 開在分頁裡，也會帶 `tab`）。判斷函式寫在 `lib/messages.ts`，單元測試用固定的假 `runtime.id`，`origin` 為 `"null"`、`https://www.dlsite.com.evil.example`、`http://www.dlsite.com`、`frameId: 1` 的訊息全部要被拒絕。
 - 擴充功能頁面**讀取**資料時直接讀 `chrome.storage.local` 與 IndexedDB，不經過訊息；**寫入**一律送訊息給 background（§4.2）。
 - 每種訊息都用 zod 驗證，作品編號都要通過 `isWorkId()`。來自 content script 的優惠券資料，background 要再跑一次完整的 zod 驗證，並檢查同步 token（§5.4）。
 - background 不提供「幫我抓這個網址」之類的通用訊息。content script 只送作品編號，網址由 background 自己組。`openPage` 只能開擴充功能自己的儀表板或 `lookup.html`。
 - `cartSnapshot` 只接受 `sender.url` 的路徑是購物車頁（`/<分站>/cart` 或 `/<分站>/cart/`，各分站共用同一個購物車；M2 實測，寫在 `selectors.ts`）的訊息，同一個 `sender.documentId` 只接受一次（沒有 `documentId` 也拒絕）。`sender.url` 是文件載入時的網址，頁面 `history.pushState` 之後不會改變（M2 實測），所以頁面腳本無法把作品頁偽裝成購物車頁。
+- `badgeInfo`、`lookup`、`track` 與 `openPage lookup` 的作品編號必須等於 `sender.url` 那一頁的作品，否則回覆 `notWorkPage`（`openPage` 是 `invalidId`）。`sender.url` 不受 `pushState` 影響，所以被攻破的 content script 也不能用這幾種訊息，拿別的編號逐一測出你追蹤了哪些作品（v0.19）。`cartClicked`、`cartSnapshot` 的編號可以是任何作品，所以回覆不透露有沒有追蹤（見下方的上限）。沒有防的是時間差：加入新作品比略過已追蹤的多一次寫入，理論上量得出來。
 - 「同一個 `documentId` 只接受一次」的紀錄存在 `storage.session` 的 `seenDocuments`（`{ badge, cart, track }` 各是 `[documentId, at][]`，各保留最近 500 筆，超過 1 小時的刪除），service worker 重啟後仍然有效。
 - **數量與頻率上限**（計數存在 `storage.session` 的 `rateCounters`）：
   - 一次 `cartSnapshot` 最多 200 個編號，其中最多新增 50 件到追蹤清單。
@@ -90,8 +101,8 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
   - `lookup`：content script 每分鐘最多 10 次；擴充功能頁面每分鐘最多 30 次（試算頁手動輸入 15 件未追蹤作品時需要）。
   - `openPage` 每分鐘最多 5 次；`badgeInfo` 每個分頁每分鐘最多 30 次。
   - `syncCouponsNow`：距離上次「立即同步」不到 1 分鐘，或 `pendingManual` 還沒過期時，直接回覆「同步進行中」。
-  - `recheck`：同一件作品 10 分鐘內只重新查價一次；放進 §4.1 的 `productInfo` 佇列執行（照樣套用間隔與退避），不另開請求。
-  - 超過上限的訊息回覆 `{ ok: false, reason: 'rateLimited' }`，不報錯（追蹤清單滿 1,000 件時是 `'limit'`）。`cartSnapshot` 只要有任何一件加入或已在清單裡就回 `ok`。
+  - `recheck`：同一件作品 10 分鐘內只重新查價一次（`lookup` 查已追蹤但還沒有價格的作品也共用這個冷卻，§3.5）；放進 §4.1 的 `productInfo` 佇列執行（照樣套用間隔與退避），不另開請求。
+  - 超過上限的訊息回覆 `{ ok: false, reason: 'rateLimited' }`，不報錯（追蹤清單滿 1,000 件時是 `'limit'`）。例外：`cartClicked` 與 `cartSnapshot` 不論有沒有被上限擋下都回 `ok`，因為額度用完時「已追蹤回 ok、未追蹤回 rateLimited」就能分辨作品有沒有追蹤（v0.20，M6 審查）；被擋下的件數照樣記在 `dailyAutoAdd.skipped`，popup 會顯示。
 - 程式裡不註冊 `(chrome|browser).runtime.onMessageExternal`／`onConnectExternal`（ESLint 全面禁止；manifest 也鎖住，見 §7.1）。
 
 #### 3.2.5 content script 範圍與注入的 UI
@@ -123,9 +134,12 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 - 注入的按鈕放在徽章容器內，不浮動、不覆蓋 DLsite 原本的元素。徽章被點擊（`isTrusted`）時，content script 送 `openPage`，由 background 開啟擴充功能自己的頁面看完整資料。擴充功能的 HTML 頁面一律不放進 `web_accessible_resources`（放進去的話任何 DLsite 頁面都能用 iframe 嵌入）。
 - 使用說明寫「以擴充功能頁面為準」（頁面腳本可以畫一個假徽章，擴充功能擋不住）。
 - **作品編號在文件載入時決定一次**（取 `document.URL`），之後不跟著 `history.pushState` 或 location 變化改變。頁面腳本可以用 `pushState` 逐一換網址，從徽章外觀測出你追蹤了哪些作品。
-- 徽章不論是否追蹤都用相同的外框大小，「追蹤中」的資訊放在固定大小的容器裡。等 `badgeInfo` 回覆時（service worker 冷啟動可能要數百毫秒）先顯示空的固定大小外框。
+- 徽章不論是否追蹤都用相同的外框大小（高 104px，依實測的側欄寬度約 186px 定的），「追蹤中」的資訊放在固定大小的容器裡。使用者按「查史低」、結果出來之後（或按了按鈕但要顯示錯誤時），外框才依內容長高。
+- **鍵盤與螢幕閱讀器**（v0.20）：content script 不能呼叫 `.focus()`，所以按下的按鈕不能從 DOM 移除，否則焦點會消失。「查史低」、「再查一次」、「看完整資料」是同一個按鈕換文字；停用狀態用 `aria-disabled`，不用 `disabled`；連點的第二下（`event.detail > 1`）不處理，避免查完馬上按到「看完整資料」。查詢進度、史低與錯誤寫在 `role="status"` 的區塊。
+- **收到 `badgeInfo` 的回覆、而且頁面 `load` 之後（最多等 5 秒）才插入徽章**（v0.19；v0.18 以前寫「先顯示空的外框」）。理由：DLsite 是 Vue（Nuxt）頁面，hydration 之前插入的元素可能被移除；關閉徽章時頁面上完全不出現任何元素。代價是頁面看得到徽章出現的時間，所以 background 不論有沒有追蹤都讀同樣的資料再回覆。
+- 頁面重新渲染、把徽章移除時補回去，最多 10 次（頁面腳本刻意一直移除時不和它搶）。沒有價格區塊的頁面（發售預告頁）不顯示徽章。
 - 從作品頁按「加入追蹤」的作品，`source: 'page'`、`autoAdded: true`，追蹤清單顯示「從作品頁加入」並可一鍵移除（頁面可以把徽章移到你下一次點擊的位置，讓你誤按）。
-- 設定頁提供「不在作品頁顯示徽章」（`Settings.showBadge`）。
+- 設定提供「在作品頁顯示徽章」開關（`Settings.showBadge`；目前在 popup 的設定區）。
 
 #### 3.2.6 頁面文字解析
 - 只用 `selectors.ts` 裡的選擇器讀取特定元素，不讀 `document.body.innerText`／`outerHTML`，不把整段頁面文字送給 background（頁面上有帳號 email 等個人資料）。

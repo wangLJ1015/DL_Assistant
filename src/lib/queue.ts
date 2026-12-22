@@ -66,6 +66,8 @@ export function __setTimingForTest(p: Partial<typeof DEFAULT_TIMING> = {}): void
 }
 
 const PRODUCT_BATCH = 100;
+/** 臨時查詢、拆半找壞編號時，最多等這麼久才輪到自己的時段（前面有別的請求時）；退避中一定超過，直接放棄。 */
+const SHARED_MAX_WAIT_MS = 15_000;
 /**
  * §3.1：DLWatcher 每件作品 23 小時內最多請求一次。對方的快取是 24 小時，但定時查價剛好每 24 小時（或 6 小時的倍數）一輪，
  * 一件作品在一輪裡可能晚幾十分鐘才輪到：用 24 小時的話下一輪會差一點點不到而被跳過，變成 30～48 小時才更新一次（M3 審查）。
@@ -152,18 +154,63 @@ async function updateQueues(fn: (queues: Queues) => void): Promise<void> {
   });
 }
 
-const setNextAt = (source: QueueSource, ms: number) =>
-  updateQueues((queues) => {
-    queues[source] = { ...queues[source], nextAt: msToIso(ms) };
-  });
-
 /** 這個來源下一次可以送請求的時間：請求間隔與退避暫停取晚的。 */
 function readyAt(q: SourceQueue, b: BackoffEntry): number {
   return Math.max(q.nextAt ? isoToMs(q.nextAt) : 0, b.pausedUntil ? isoToMs(b.pausedUntil) : 0);
 }
 
-/** §3.1：429／5xx（或整批被 4xx 拒絕）。依次退避 1、2、4 分鐘；三次重試都失敗就暫停這個來源 6 小時。 */
-async function recordRetryFailure(source: QueueSource): Promise<void> {
+/**
+ * 每個來源記下過幾次失敗（只在記憶體裡）。請求在送出之前記下當時的次數，結果回來時次數變了，代表它送出之後
+ * 已經有別的請求失敗、進入退避：同一波的失敗只算一次，同一波較晚回來的成功也不能清掉退避（M6 審查）。
+ * service worker 被終止時，還沒回來的請求也一起消失，所以不用存進 storage。
+ */
+const waves: Record<QueueSource, number> = { productInfo: 0, dlwatcher: 0 };
+interface Slot {
+  wave: number;
+}
+
+/** 每個來源上一次真的送出的時間（performance.now()，只在記憶體裡）。 */
+const lastSent: Record<QueueSource, number> = { productInfo: -Infinity, dlwatcher: -Infinity };
+
+/** 這個請求是這一波的第一個失敗時回傳 true 並開始新的一波。同步執行：還在等時段的請求馬上看得到。 */
+function beginFailureWave(source: QueueSource, slot: Slot): boolean {
+  if (slot.wave !== waves[source]) return false;
+  waves[source]++;
+  return true;
+}
+
+const intervalMs = (source: QueueSource) => (source === 'productInfo' ? timing.productIntervalMs : timing.dlwatcherIntervalMs);
+
+/**
+ * 預約這個來源的下一個請求時段，並等到那個時間（§3.1 的請求間隔）。查價佇列與臨時查詢（lookup.ts）共用，
+ * 「讀 nextAt → 寫下一個 nextAt」在 writeQueue 裡一次做完，兩邊同時要送請求時不會擠在同一個時段。
+ * 要等超過 `maxWaitMs`（退避中、前面排太多）就不預約，回傳 null；等的途中別的請求失敗、進入退避也回傳 null。
+ * 回傳 null 時呼叫端不能送出請求。
+ */
+async function acquireSlot(source: QueueSource, maxWaitMs: number): Promise<Slot | null> {
+  const wave = waves[source];
+  const at = await writeQueue(async () => {
+    const [queues, backoff] = await Promise.all([readQueues(), readBackoff()]);
+    const now = Date.now();
+    const at = Math.max(readyAt(queues[source], backoff[source]), now);
+    if (at - now > maxWaitMs) return null;
+    queues[source] = { ...queues[source], nextAt: msToIso(at + intervalMs(source)) };
+    await writeStore({ queues });
+    return at;
+  });
+  if (at === null) return null;
+  const wait = at - Date.now();
+  if (wait > 0) await sleep(wait);
+  // 計時器可能晚觸發：前一個請求晚送出時，照預約的時間送會讓兩個請求靠得太近，以實際送出的時間補足間隔
+  for (let rest: number; (rest = lastSent[source] + intervalMs(source) - performance.now()) > 0;) await sleep(Math.ceil(rest));
+  if (waves[source] !== wave) return null;
+  lastSent[source] = performance.now();
+  return { wave };
+}
+
+/** §3.1：429／5xx（或整批被 4xx 拒絕）。依次退避 1、2、4 分鐘；三次重試都失敗就暫停這個來源 6 小時。同一波只算一次。 */
+async function recordRetryFailure(source: QueueSource, slot: Slot): Promise<void> {
+  if (!beginFailureWave(source, slot)) return;
   await writeQueue(async () => {
     const [queues, backoff] = await Promise.all([readQueues(), readBackoff()]);
     const now = Date.now();
@@ -179,8 +226,9 @@ async function recordRetryFailure(source: QueueSource): Promise<void> {
   });
 }
 
-/** 連不上：同一批稍後重試，間隔隨連續次數加倍（1 分 → 1 小時）。回傳連續次數。 */
-async function recordNetworkFailure(source: QueueSource): Promise<void> {
+/** 連不上：同一批稍後重試，間隔隨連續次數加倍（1 分 → 1 小時）。同一波只算一次。 */
+async function recordNetworkFailure(source: QueueSource, slot: Slot): Promise<void> {
+  if (!beginFailureWave(source, slot)) return;
   await writeQueue(async () => {
     const [queues, backoff] = await Promise.all([readQueues(), readBackoff()]);
     const n = Math.min((backoff[source].networkFailures ?? 0) + 1, 10_000);
@@ -194,9 +242,16 @@ async function recordNetworkFailure(source: QueueSource): Promise<void> {
 /**
  * 處理完一步，推進佇列。`ok`：成功，清掉這個來源的退避狀態；`responded`：對方有回應但這幾件不成功
  * （查不到、不通過檢查），只清掉「連不上」的計數；`skipped`：沒有送出請求（或處理時出錯），退避狀態不動。
+ * `slot`：這個請求的時段；送出之後別的請求已經失敗的話，退避狀態也不動（這個回應說的是失敗之前的情況）。
  */
-async function finishStep(source: QueueSource, done: readonly string[], how: 'ok' | 'responded' | 'skipped'): Promise<void> {
+async function finishStep(
+  source: QueueSource,
+  done: readonly string[],
+  result: 'ok' | 'responded' | 'skipped',
+  slot?: Slot,
+): Promise<void> {
   await writeQueue(async () => {
+    const how = slot && slot.wave !== waves[source] ? 'skipped' : result;
     const [queues, backoff] = await Promise.all([readQueues(), readBackoff()]);
     queues[source] = advanceQueue(queues[source], done);
     const b = backoff[source];
@@ -226,15 +281,16 @@ async function stepProduct(): Promise<void> {
     await finishStep('productInfo', slice, 'skipped');
     return;
   }
-  const beforeRequest = async () => {
-    await setNextAt('productInfo', Date.now() + timing.productIntervalMs);
-  };
-  await beforeRequest();
+  // 臨時查詢剛好讓這個來源進入退避：這次不送，runDrain 會重新計算時間、改設 alarm
+  const first = await acquireSlot('productInfo', timing.maxInlineWaitMs);
+  if (!first) return;
+  let slot = first;
   let r: ProductBatchResult | { kind: 'error' };
   try {
     r = await checkProductBatch(batch, async () => {
-      await sleep(timing.productIntervalMs);
-      await beforeRequest();
+      const next = await acquireSlot('productInfo', SHARED_MAX_WAIT_MS);
+      if (next) slot = next;
+      return next !== null;
     });
   } catch (e) {
     // 寫入 storage／IndexedDB 失敗等：這一批這一輪跳過，不要每 30 秒重送（M3 審查）
@@ -243,19 +299,21 @@ async function stepProduct(): Promise<void> {
   }
   switch (r.kind) {
     case 'done':
-      await finishStep('productInfo', slice, 'ok');
+      await finishStep('productInfo', slice, 'ok', slot);
       settle(slice, (id) => r.outcomes.get(id) ?? { status: 'failed', reason: 'notTracked' });
       return;
+    case 'interrupted':
+      return; // 整批留在佇列；runDrain 會依退避時間改設 alarm，等待中的回覆也由它處理
     case 'retry':
-      await recordRetryFailure('productInfo');
+      await recordRetryFailure('productInfo', slot);
       settle(batch, () => ({ status: 'failed', reason: r.reason }));
       return;
     case 'network':
-      await recordNetworkFailure('productInfo');
+      await recordNetworkFailure('productInfo', slot);
       settle(batch, () => ({ status: 'failed', reason: 'network' }));
       return;
     case 'failed':
-      await finishStep('productInfo', slice, 'responded');
+      await finishStep('productInfo', slice, 'responded', slot);
       settle(batch, () => ({ status: 'failed', reason: r.reason }));
       return;
     case 'error':
@@ -265,35 +323,64 @@ async function stepProduct(): Promise<void> {
   }
 }
 
+/** 23 小時內請求過 DLWatcher（§3.1）。 */
+export async function dlwatcherRequestedRecently(id: string): Promise<boolean> {
+  const last = (await readDlwatcherLastRequest()).get(id);
+  return last !== undefined && Date.now() - isoToMs(last) < DLWATCHER_MIN_INTERVAL_MS;
+}
+
+/** 正在請求 DLWatcher 的作品（從檢查請求時間到記下結果為止，只在記憶體裡）。 */
+const dlwatcherInflight = new Map<string, Promise<void>>();
+
+/**
+ * 送一個 DLWatcher 請求並記下結果，查價佇列與臨時查詢共用。同一件作品同時只有一個在進行：
+ * 請求時間要收到回應才寫進 dlwatcherLastRequest，只看它的話，查詢途中加入追蹤會再請求一次（M6 審查）。
+ * `recent`：23 小時內請求過（§3.1），沒有送出；`busy`：退避中或前面排太多，沒有送出；`error`：處理時自己這邊出錯。
+ */
+async function requestDlwatcher(
+  id: string,
+  maxWaitMs: number,
+  send: () => Promise<DlwatcherOutcome>,
+): Promise<DlwatcherOutcome | { kind: 'recent' | 'busy' | 'error' }> {
+  for (let cur = dlwatcherInflight.get(id); cur; cur = dlwatcherInflight.get(id)) await cur;
+  let release!: () => void;
+  dlwatcherInflight.set(id, new Promise<void>((r) => (release = r)));
+  try {
+    if (await dlwatcherRequestedRecently(id)) return { kind: 'recent' };
+    const slot = await acquireSlot('dlwatcher', maxWaitMs);
+    if (!slot) return { kind: 'busy' };
+    // 請求時間記送出的時候（不是收到回應的時候），下一輪才不會差幾秒被跳過。
+    const sentAt = nowIso();
+    let r: DlwatcherOutcome | { kind: 'error' };
+    try {
+      r = await send();
+    } catch (e) {
+      // IndexedDB 寫入失敗等：當作請求過，23 小時內不再請求（M3 審查：否則每 30 秒重送一次）
+      console.error('[DL_Assistant] DLWatcher 資料處理失敗', e);
+      r = { kind: 'error' };
+    }
+    if (r.kind === 'retry') await recordRetryFailure('dlwatcher', slot);
+    if (r.kind === 'network') await recordNetworkFailure('dlwatcher', slot);
+    await recordDlwatcherResult(id, r, sentAt, slot);
+    return r;
+  } finally {
+    dlwatcherInflight.delete(id);
+    release();
+  }
+}
+
 async function stepDlwatcher(): Promise<void> {
   const q = (await readQueues()).dlwatcher;
   const id = q.ids[q.nextIndex];
   if (id === undefined) return;
-  const [items, lastRequest] = await Promise.all([readItems(), readDlwatcherLastRequest()]);
-  const last = lastRequest.get(id);
-  // §3.1：最近請求過的不再請求（瀏覽器重開也一樣）
-  if (items.get(id)?.paused !== false || (last && Date.now() - isoToMs(last) < DLWATCHER_MIN_INTERVAL_MS)) {
-    await finishStep('dlwatcher', [id], 'skipped');
-    return;
-  }
-  await setNextAt('dlwatcher', Date.now() + timing.dlwatcherIntervalMs);
-  // 請求時間記送出的時候（不是收到回應的時候），下一輪才不會差幾秒被跳過。
-  const sentAt = nowIso();
-  let r: DlwatcherOutcome | { kind: 'error' };
-  try {
-    r = await checkDlwatcherItem(id);
-  } catch (e) {
-    // IndexedDB 寫入失敗等：當作請求過，23 小時內不再請求（M3 審查：否則每 30 秒重送一次）
-    console.error('[DL_Assistant] DLWatcher 資料處理失敗', e);
-    r = { kind: 'error' };
-  }
-  if (r.kind === 'rejected' && r.reason === 'notTracked') {
-    await finishStep('dlwatcher', [id], 'skipped'); // 查詢途中被移除：不算 DLWatcher 失敗
-    return;
-  }
-  if (r.kind === 'retry') await recordRetryFailure('dlwatcher');
-  if (r.kind === 'network') await recordNetworkFailure('dlwatcher');
-  await recordDlwatcherResult(id, r, sentAt);
+  // 臨時查詢正在請求同一件：等它做完再重新判斷（成功就略過，失敗就照退避時間重試）
+  const cur = dlwatcherInflight.get(id);
+  if (cur) return cur;
+  // §4.1：暫停或已移除的略過；§3.1：最近請求過的不再請求（瀏覽器重開也一樣）
+  const skip =
+    (await readItems()).get(id)?.paused !== false ||
+    (await requestDlwatcher(id, timing.maxInlineWaitMs, () => checkDlwatcherItem(id))).kind === 'recent';
+  if (skip) await finishStep('dlwatcher', [id], 'skipped');
 }
 
 /**
@@ -304,9 +391,9 @@ async function stepDlwatcher(): Promise<void> {
  * - 連不上：商品 API 同時也連不上（多半是自己離線）時不算；只有 DLWatcher 連不上才算失敗，網域失效或整站轉址時也會自動暫停。
  * - 404、處理時出錯：不算成功也不算失敗（冷門或太新的作品本來就查不到）。
  */
-async function recordDlwatcherResult(id: string, r: DlwatcherOutcome | { kind: 'error' }, sentAt: string): Promise<void> {
+async function recordDlwatcherResult(id: string, r: DlwatcherOutcome | { kind: 'error' }, sentAt: string, slot: Slot): Promise<void> {
   const advance = r.kind !== 'retry' && r.kind !== 'network';
-  if (advance) await finishStep('dlwatcher', [id], r.kind === 'saved' ? 'ok' : r.kind === 'error' ? 'skipped' : 'responded');
+  if (advance) await finishStep('dlwatcher', [id], r.kind === 'saved' ? 'ok' : r.kind === 'error' ? 'skipped' : 'responded', slot);
   const pausedNotice = await writeQueue(async (): Promise<string | undefined> => {
     const [lastRequest, health, settings, queues, backoff] = await Promise.all([
       readDlwatcherLastRequest(),
@@ -352,6 +439,22 @@ async function recordDlwatcherResult(id: string, r: DlwatcherOutcome | { kind: '
   });
   if (pausedNotice) await showNotification(pausedNotice, DLWATCHER_PAUSED_NOTICE);
 }
+
+// ---- 臨時查史低（lookup.ts）：不進佇列，但共用請求間隔、退避、23 小時限制與健康狀態（§3.1、§3.5）----
+
+/** 送一個臨時查詢的商品 API 請求。回傳 null：退避中（含等時段時進入退避）或前面排太多，沒有送出。 */
+export async function lookupProductRequest<T extends { kind: string }>(send: () => Promise<T>): Promise<T | null> {
+  const slot = await acquireSlot('productInfo', SHARED_MAX_WAIT_MS);
+  if (!slot) return null;
+  const r = await send();
+  if (r.kind === 'retry') await recordRetryFailure('productInfo', slot);
+  else if (r.kind === 'network') await recordNetworkFailure('productInfo', slot);
+  else await finishStep('productInfo', [], r.kind === 'failed' ? 'responded' : 'ok', slot);
+  return r;
+}
+
+/** 送一個臨時查詢的 DLWatcher 請求，和佇列一樣記下請求時間與健康狀態。 */
+export const lookupDlwatcherRequest = (id: string, send: () => Promise<DlwatcherOutcome>) => requestDlwatcher(id, SHARED_MAX_WAIT_MS, send);
 
 // ---- drain：依序處理兩條佇列 ----
 
@@ -454,6 +557,7 @@ export async function requestChecks(
 
 /** DLWatcher 使用中時，把 23 小時內沒請求過的作品加進 dlwatcher 佇列。 */
 export async function enqueueDlwatcher(ids: readonly string[], opts: { front?: boolean } = {}): Promise<void> {
+  if (ids.length === 0) return;
   const [settings, lastRequest] = await Promise.all([readSettings(), readDlwatcherLastRequest()]);
   if (!isDlwatcherActive(settings)) return;
   const now = Date.now();
@@ -470,11 +574,16 @@ export async function enqueueDlwatcher(ids: readonly string[], opts: { front?: b
 export async function startRun(): Promise<void> {
   const items = await readItems();
   const ids = [...items.values()].filter((i) => !i.paused).map((i) => i.id);
-  // §6.1：notified 超過 180 天的紀錄在每次排程時刪除。
+  // §6.1：notified 超過 180 天的紀錄在每次排程時刪除。§3.5：查過史低的作品編號留在 dlwatcherLastRequest，
+  // 超過 24 小時的也在這時候刪除（寫入時會過濾），不用等下一次請求 DLWatcher。
   await writeQueue(async () => {
-    const notified = await readNotified();
+    const [notified, dlwatcherLastRequest] = await Promise.all([readNotified(), readDlwatcherLastRequest()]);
     const pruned = pruneNotified(notified, Date.now());
-    await writeStore({ lastRunAt: nowIso(), ...(pruned.size !== notified.size ? { notified: pruned } : {}) });
+    await writeStore({
+      lastRunAt: nowIso(),
+      ...(dlwatcherLastRequest.size > 0 ? { dlwatcherLastRequest } : {}),
+      ...(pruned.size !== notified.size ? { notified: pruned } : {}),
+    });
   });
   await enqueue('productInfo', ids);
   await enqueueDlwatcher(ids);

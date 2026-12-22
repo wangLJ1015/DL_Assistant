@@ -24,7 +24,8 @@ const sender = (url: string, documentId = `doc-${++doc}`): SenderLike => ({
   documentLifecycle: 'active',
 });
 const CART = 'https://www.dlsite.com/home/cart/';
-const WORK = 'https://www.dlsite.com/home/work/=/product_id/RJ01014447.html';
+const workUrl = (id: string) => `https://www.dlsite.com/home/work/=/product_id/${id}.html`;
+const WORK = workUrl('RJ01014447');
 const ids = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `RJ${String(from + i).padStart(8, '0')}`);
 const today = () => jstDate(nowIso());
 
@@ -98,9 +99,9 @@ describe('daily limit (§3.2.4)', () => {
   it('stops at 200 auto-added works per day across cartClicked, cartSnapshot and track', async () => {
     await writeStore({ dailyAutoAdd: { date: today(), count: 198, skipped: 0 } });
     await handleContentMessage({ type: 'cartClicked', id: 'RJ00000001' }, sender(WORK));
-    await handleContentMessage({ type: 'track', id: 'RJ00000002' }, sender(WORK));
+    await handleContentMessage({ type: 'track', id: 'RJ00000002' }, sender(workUrl('RJ00000002')));
     await handleContentMessage({ type: 'cartClicked', id: 'RJ00000003' }, sender(WORK));
-    await handleContentMessage({ type: 'track', id: 'RJ00000004' }, sender(WORK));
+    await handleContentMessage({ type: 'track', id: 'RJ00000004' }, sender(workUrl('RJ00000004')));
     await handleContentMessage({ type: 'cartSnapshot', ids: ids(5, 10) }, sender(CART));
     expect([...(await readItems()).keys()].sort()).toEqual(['RJ00000001', 'RJ00000002']);
     expect(await readDailyAutoAdd(today())).toMatchObject({ count: 200, skipped: 7 });
@@ -139,21 +140,81 @@ describe('track from a content script', () => {
   it('is always recorded as source "page", once per document', async () => {
     const s = sender(WORK, 'work-doc');
     expect(await handleContentMessage({ type: 'track', id: 'RJ01014447' }, s)).toEqual({ ok: true });
-    expect(await handleContentMessage({ type: 'track', id: 'RJ123456' }, s)).toEqual({ ok: false, reason: 'duplicate' });
+    expect(await handleContentMessage({ type: 'track', id: 'RJ01014447' }, s)).toEqual({ ok: false, reason: 'duplicate' });
     expect((await readItems()).get('RJ01014447')).toMatchObject({ source: 'page', autoAdded: true });
-    expect((await readItems()).has('RJ123456')).toBe(false);
     expect(await readDailyAutoAdd(today())).toMatchObject({ count: 1 });
   });
 });
 
 describe('not implemented yet', () => {
-  it.each([
-    { type: 'badgeInfo', id: 'RJ01014447' },
-    { type: 'lookup', id: 'RJ01014447' },
-    { type: 'openPage', page: 'dashboard' },
-    { type: 'shouldSyncCoupons' },
-  ] as const)('$type', async (msg) => {
-    expect(await handleContentMessage(msg, sender(WORK))).toEqual({ ok: false, reason: 'notImplemented' });
+  it('shouldSyncCoupons (M7)', async () => {
+    expect(await handleContentMessage({ type: 'shouldSyncCoupons' }, sender(WORK))).toEqual({ ok: false, reason: 'notImplemented' });
+  });
+});
+
+describe('work page messages only concern that page (M6, §3.2.4)', () => {
+  it.each(['badgeInfo', 'lookup', 'track'] as const)('%s for another work or from another page is rejected', async (type) => {
+    for (const url of [workUrl('RJ123456'), CART, 'https://www.dlsite.com/home/'])
+      expect(await handleContentMessage({ type, id: 'RJ01014447' }, sender(url))).toEqual({ ok: false, reason: 'notWorkPage' });
+    expect((await readItems()).size).toBe(0);
+    expect(apiGet).not.toHaveBeenCalled();
+  });
+});
+
+describe('badgeInfo (F8)', () => {
+  const ask = (s: SenderLike) => handleContentMessage({ type: 'badgeInfo', id: 'RJ01014447' }, s);
+
+  it('answers once per document and never sends a request', async () => {
+    const s = sender(WORK, 'badge-doc');
+    expect(await ask(s)).toEqual({ tracked: false });
+    expect(await ask(s)).toEqual({ ok: false, reason: 'duplicate' });
+    expect(apiGet).not.toHaveBeenCalled();
+  });
+
+  it('allows 30 per minute per tab', async () => {
+    for (let i = 0; i < 30; i++) expect(await ask(sender(WORK))).toEqual({ tracked: false });
+    expect(await ask(sender(WORK))).toEqual({ ok: false, reason: 'rateLimited' });
+    expect(await ask({ ...sender(WORK), tab: { id: 2 } })).toEqual({ tracked: false });
+  });
+});
+
+describe('lookup from a work page (F12)', () => {
+  it('allows 10 per minute', async () => {
+    const ask = () => handleContentMessage({ type: 'lookup', id: 'RJ01014447' }, sender(WORK));
+    for (let i = 0; i < 10; i++) expect(await ask()).toEqual({ ok: false, reason: 'notFound' });
+    expect(await ask()).toEqual({ ok: false, reason: 'rateLimited' });
+    expect(apiGet).toHaveBeenCalledTimes(10);
+    expect((await readItems()).size).toBe(0);
+  });
+});
+
+describe('openPage', () => {
+  const tabs = vi.fn();
+  const windows = vi.fn();
+  beforeEach(() => {
+    tabs.mockReset().mockResolvedValue({});
+    windows.mockReset().mockResolvedValue({});
+    vi.spyOn(fakeBrowser.tabs, 'create').mockImplementation(tabs);
+    vi.spyOn(fakeBrowser.windows, 'create').mockImplementation(windows);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('opens the dashboard or the lookup page of this work', async () => {
+    expect(await handleContentMessage({ type: 'openPage', page: 'dashboard' }, sender(WORK))).toEqual({ ok: true });
+    expect(tabs.mock.calls[0]![0]).toMatchObject({ url: expect.stringMatching(/\/dashboard\.html$/) as string });
+    expect(await handleContentMessage({ type: 'openPage', page: 'lookup', id: 'RJ01014447' }, sender(WORK))).toEqual({ ok: true });
+    expect(windows.mock.calls[0]![0]).toMatchObject({ url: expect.stringMatching(/\/lookup\.html\?id=RJ01014447$/) as string });
+  });
+
+  it('rejects another work, and more than 5 per minute', async () => {
+    expect(await handleContentMessage({ type: 'openPage', page: 'lookup', id: 'RJ123456' }, sender(WORK))).toEqual({
+      ok: false,
+      reason: 'invalidId',
+    });
+    for (let i = 0; i < 5; i++) await handleContentMessage({ type: 'openPage', page: 'dashboard' }, sender(WORK));
+    expect(await handleContentMessage({ type: 'openPage', page: 'dashboard' }, sender(WORK))).toEqual({ ok: false, reason: 'rateLimited' });
+    expect(tabs).toHaveBeenCalledTimes(5);
+    expect(windows).not.toHaveBeenCalled();
   });
 });
 
@@ -207,29 +268,27 @@ describe('M2 review fixes', () => {
     expect((await readUntracked()).size).toBe(0);
   });
 
-  it('replies rateLimited / limit when nothing could be added (§3.2.4)', async () => {
+  it('track replies rateLimited; cartClicked and cartSnapshot never tell tracked from untracked (§3.2.4, M6 review)', async () => {
     await writeStore({ dailyAutoAdd: { date: today(), count: 200, skipped: 0 } });
-    expect(await handleContentMessage({ type: 'cartClicked', id: 'RJ01014447' }, sender(WORK))).toEqual({
-      ok: false,
-      reason: 'rateLimited',
-    });
+    expect(await handleContentMessage({ type: 'cartClicked', id: 'RJ01014447' }, sender(WORK))).toEqual({ ok: true });
     expect(await handleContentMessage({ type: 'track', id: 'RJ01014447' }, sender(WORK))).toEqual({ ok: false, reason: 'rateLimited' });
-    expect(await handleContentMessage({ type: 'cartSnapshot', ids: ['RJ123456'] }, sender(CART))).toEqual({
-      ok: false,
-      reason: 'rateLimited',
-    });
-    // 已追蹤的作品不算被擋
+    expect(await handleContentMessage({ type: 'cartSnapshot', ids: ['RJ123456'] }, sender(CART))).toEqual({ ok: true });
+    expect((await readItems()).size).toBe(0);
+    // popup 要顯示的件數照樣記
+    expect(await readDailyAutoAdd(today())).toMatchObject({ skipped: 3 });
+    // 已追蹤的作品：回覆和上面完全一樣
     await writeStore({ dailyAutoAdd: { date: today(), count: 0, skipped: 0 } });
     await handleContentMessage({ type: 'cartClicked', id: 'RJ01014447' }, sender(WORK));
     await writeStore({ dailyAutoAdd: { date: today(), count: 200, skipped: 0 } });
     expect(await handleContentMessage({ type: 'cartClicked', id: 'RJ01014447' }, sender(WORK))).toEqual({ ok: true });
+    expect(await handleContentMessage({ type: 'cartSnapshot', ids: ['RJ01014447'] }, sender(CART))).toEqual({ ok: true });
   });
 
   it('a partially accepted cartSnapshot is ok', async () => {
     expect(await handleContentMessage({ type: 'cartSnapshot', ids: ids(60) }, sender(CART))).toEqual({ ok: true });
   });
 
-  it('replies limit when the list is full', async () => {
+  it('track replies limit when the list is full', async () => {
     const items = new Map(
       ids(1000).map((id) => [
         id,
@@ -246,6 +305,7 @@ describe('M2 review fixes', () => {
       ]),
     );
     await writeStore({ items });
-    expect(await handleContentMessage({ type: 'cartClicked', id: 'RJ01014447' }, sender(WORK))).toEqual({ ok: false, reason: 'limit' });
+    expect(await handleContentMessage({ type: 'track', id: 'RJ01014447' }, sender(WORK))).toEqual({ ok: false, reason: 'limit' });
+    expect(await handleContentMessage({ type: 'cartClicked', id: 'RJ01014447' }, sender(WORK))).toEqual({ ok: true });
   });
 });
