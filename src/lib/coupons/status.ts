@@ -52,7 +52,8 @@ export function couponConditionSummary(c: Coupon): string {
   if (c.minItems > 1) parts.push(`至少 ${c.minItems} 件`);
   if (c.maxItemPrice !== undefined) parts.push(`單價 ¥${c.maxItemPrice.toLocaleString('ja-JP')} 以下`);
   parts.push(c.multiUse ? '可重複使用' : '限用一次');
-  if (c.appliesToDiscounted !== null) parts.push(c.appliesToDiscounted ? '特價中的作品也能用' : '特價中的作品不能用');
+  if (c.appliesToDiscounted === null) parts.push('特價中能不能用：不明');
+  else parts.push(c.appliesToDiscounted ? '特價中的作品也能用' : '特價中的作品不能用');
   return parts.join('・');
 }
 

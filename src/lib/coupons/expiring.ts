@@ -10,8 +10,10 @@ const RULE = 'couponExpiring';
 export interface CouponHit {
   coupon: Coupon;
   dedupKey: string;
-  /** 適用的追蹤作品件數。 */
+  /** 適用的追蹤作品件數；`uncertain` 時是可能適用的件數。 */
   workCount: number;
+  /** 只有特價中的作品符合，而券沒寫清楚特價中能不能用（appliesToDiscounted 為 null）。 */
+  uncertain: boolean;
   reserved: boolean;
 }
 
@@ -41,7 +43,10 @@ export function evaluateCoupons(input: CouponEvalInput): { ruleState: Map<string
   for (const coupon of coupons.values()) {
     const left = isoToMs(coupon.expiresAt) - nowMs;
     if (!coupon.plannerUsable || left <= 0 || left > COUPON_EXPIRING_WITHIN_MS || isoToMs(coupon.startsAt) > nowMs) continue;
-    const workCount = works.filter((s) => couponAppliesTo(coupon, s, nowMs, settings.treatUnknownDiscountedAsUsable)).length;
+    const countWorks = (unknownOk: boolean) => works.filter((s) => couponAppliesTo(coupon, s, nowMs, unknownOk)).length;
+    const certain = countWorks(settings.treatUnknownDiscountedAsUsable);
+    // 券沒寫清楚特價中能不能用：照樣提醒，註明不確定（v0.24）
+    const workCount = certain > 0 ? certain : countWorks(true);
     if (workCount === 0) continue;
     const key = ruleStateKey('coupon', coupon.key, RULE);
     const prev = input.ruleState.get(key);
@@ -49,7 +54,7 @@ export function evaluateCoupons(input: CouponEvalInput): { ruleState: Map<string
     if (prev?.active || !settings.rules.couponExpiring) continue;
     const dedupKey = JSON.stringify(['coupon', coupon.key, coupon.expiresAt]);
     if (!input.notified.has(dedupKey))
-      hits.push({ coupon, dedupKey, workCount, reserved: settings.reservedCouponKeys.includes(coupon.key) });
+      hits.push({ coupon, dedupKey, workCount, uncertain: certain === 0, reserved: settings.reservedCouponKeys.includes(coupon.key) });
   }
   // 最快到期的排前面（通知只列前幾張）
   hits.sort((a, b) => a.coupon.expiresAt.localeCompare(b.coupon.expiresAt));

@@ -112,7 +112,7 @@ export function couponValueText(c: Pick<Coupon, 'kind' | 'value'>): string {
 
 /** §6 `couponExpiring`：7 天內到期、用得到的券。`hideTitles` 時券名也不顯示。 */
 export function buildCouponNotice(
-  hits: readonly { coupon: Coupon; workCount: number; reserved: boolean }[],
+  hits: readonly { coupon: Coupon; workCount: number; uncertain: boolean; reserved: boolean }[],
   hideTitles: boolean,
 ): NoticeContent {
   const rules: NoticeKind[] = ['couponExpiring'];
@@ -121,18 +121,20 @@ export function buildCouponNotice(
   if (hideTitles) return { title, message: summary, rules };
   const nameOf = (c: Coupon) => sanitizeForNotification(c.name) || couponValueText(c);
   if (hits.length === 1) {
-    const { coupon, workCount, reserved } = hits[0]!;
+    const { coupon, workCount, uncertain, reserved } = hits[0]!;
     const lines = [
       nameOf(coupon),
       `${couponValueText(coupon)}，到期 ${localMonthDayTime(coupon.expiresAt)}`,
-      `${workCount} 件追蹤作品適用`,
+      uncertain ? `${workCount} 件追蹤作品可能適用（特價中能不能用不明，請看使用條件）` : `${workCount} 件追蹤作品適用`,
     ];
     if (reserved) lines.push('你設定為留著不用');
     return { title, message: lines.join('\n'), rules };
   }
   const lines = [summary];
-  for (const { coupon, reserved } of hits.slice(0, LISTED_WORKS))
-    lines.push(`・${nameOf(coupon)} ${localMonthDayTime(coupon.expiresAt)}${reserved ? '（你設定為留著不用）' : ''}`);
+  for (const { coupon, uncertain, reserved } of hits.slice(0, LISTED_WORKS)) {
+    const notes = [...(reserved ? ['你設定為留著不用'] : []), ...(uncertain ? ['特價中能不能用不明'] : [])];
+    lines.push(`・${nameOf(coupon)} ${localMonthDayTime(coupon.expiresAt)}${notes.length > 0 ? `（${notes.join('，')}）` : ''}`);
+  }
   if (hits.length > LISTED_WORKS) lines.push(`…還有 ${hits.length - LISTED_WORKS} 張`);
   return { title, message: lines.join('\n'), rules };
 }

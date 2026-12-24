@@ -6,7 +6,7 @@ import { isBackgroundSender, toContentMessageSchema } from '../src/content/sync-
 import { apiGet } from '../src/lib/api/endpoints';
 import { handleContentMessage } from '../src/lib/content-handlers';
 import { couponAppliesTo } from '../src/lib/coupons/eligibility';
-import { invalidFieldsText, syncStatusView } from '../src/lib/coupons/status';
+import { couponConditionSummary, invalidFieldsText, syncStatusView } from '../src/lib/coupons/status';
 import { checkExpiringCoupons, clearCoupons, setCouponReserved, syncCouponsNow } from '../src/lib/coupons/sync';
 import {
   shouldSyncReplySchema,
@@ -644,6 +644,60 @@ describe('couponExpiring (§6)', () => {
     expect(await readRecentNotifications()).toHaveLength(1);
   });
 
+  describe('coupons that do not say whether they work on sale items (v0.24)', () => {
+    const sale = { isDiscount: true, discountRate: 50, price: 500 };
+    const unknown = { ...soon, appliesToDiscounted: null };
+    const text = async () => (await readRecentNotifications()).map((n) => n.text).join('|');
+
+    it('still notifies when every matching work is on sale, and says it is uncertain', async () => {
+      await track(sale);
+      await sync(okResult([unknown]));
+      expect(await text()).toContain('1 件追蹤作品可能適用（特價中能不能用不明');
+      // 特價結束後變成確定適用：不再提醒一次
+      await track();
+      await checkExpiringCoupons();
+      expect(await readRecentNotifications()).toHaveLength(1);
+    });
+
+    it('counts only the certain works when there are any', async () => {
+      const other = 'RJ01014448';
+      await writeStore({
+        items: new Map([
+          [ID, item()],
+          [other, item({ id: other })],
+        ]),
+        snapshots: new Map([
+          [ID, snapshot()],
+          [other, snapshot({ id: other, ...sale })],
+        ]),
+      });
+      await sync(okResult([unknown]));
+      expect(await text()).toContain('1 件追蹤作品適用');
+      expect(await text()).not.toContain('不明');
+    });
+
+    it('is certain when the user chose to treat unknown as usable', async () => {
+      await writeStore({ settings: { ...defaultSettings(), treatUnknownDiscountedAsUsable: true } });
+      await track(sale);
+      await sync(okResult([unknown]));
+      expect(await text()).toContain('1 件追蹤作品適用');
+    });
+
+    it('stays silent when the coupon says it does not work on sale items', async () => {
+      await track(sale);
+      await sync(okResult([{ ...soon, appliesToDiscounted: false }]));
+      expect(await readRecentNotifications()).toHaveLength(0);
+    });
+
+    it('the coupon list says so', () => {
+      const summary = (appliesToDiscounted: boolean | null) =>
+        couponConditionSummary({ ...soon, appliesToDiscounted, key: 'k', syncedAt: at(0) });
+      expect(summary(null)).toContain('特價中能不能用：不明');
+      expect(summary(true)).toContain('特價中的作品也能用');
+      expect(summary(false)).toContain('特價中的作品不能用');
+    });
+  });
+
   it('keeps the RuleState of works', async () => {
     const key = ruleStateKey('work', ID, 'sale');
     await writeStore({ ruleState: new Map([[key, { active: true }]]) });
@@ -662,7 +716,7 @@ describe('couponExpiring (§6)', () => {
 
   it('builds the text: reserved coupons, several coupons, hidden names, hostile names', () => {
     const c = (name: string): Coupon => ({ ...soon, name, key: name, syncedAt: at(0) });
-    const hit = (name: string, reserved = false) => ({ coupon: c(name), workCount: 2, reserved });
+    const hit = (name: string, reserved = false, uncertain = false) => ({ coupon: c(name), workCount: 2, reserved, uncertain });
     const single = buildCouponNotice([hit(`A\nB${String.fromCharCode(0x202e)}`, true)], false);
     expect(single.title).toBe('DL_Assistant：優惠券即將到期');
     expect(single.message).toBe('A B\n30% OFF，到期 12/25 11:00\n2 件追蹤作品適用\n你設定為留著不用');
@@ -674,6 +728,14 @@ describe('couponExpiring (§6)', () => {
       '・c 12/25 11:00',
       '…還有 1 張',
     ]);
+    expect(buildCouponNotice([hit('a', false, true)], false).message.split('\n')[2]).toBe(
+      '2 件追蹤作品可能適用（特價中能不能用不明，請看使用條件）',
+    );
+    expect(
+      buildCouponNotice([hit('a', false, true), hit('b', true, true)], false)
+        .message.split('\n')
+        .slice(1),
+    ).toEqual(['・a 12/25 11:00（特價中能不能用不明）', '・b 12/25 11:00（你設定為留著不用，特價中能不能用不明）']);
     expect(buildCouponNotice([hit('secret')], true).message).toBe('1 張優惠券 7 天內到期');
   });
 

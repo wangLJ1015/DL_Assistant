@@ -346,6 +346,8 @@ async function main() {
       list.rows.length === 5 &&
         list.rows.some((r) => r.includes('<img src=x onerror=alert(1)>')) &&
         list.rows[0]!.includes('期限間近クーポン') &&
+        list.rows[0]!.includes('特價中能不能用：不明') &&
+        list.rows.some((r) => r.includes('特價中的作品也能用')) &&
         list.injected === 0 &&
         list.status.includes('持有 5 張券') &&
         list.status.includes('有 1 張券無法解析'),
