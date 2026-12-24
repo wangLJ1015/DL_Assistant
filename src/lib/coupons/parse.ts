@@ -30,6 +30,9 @@ const conditionsSchema = z.object({
 });
 type RawConditions = Partial<z.infer<typeof conditionsSchema>>;
 
+/** 種類的代號：不存在或型別不對時當作不認得的種類，不讓整張券失敗。 */
+const typeName = anything.transform((v) => (typeof v === 'string' && v.length <= 50 ? v : ''));
+
 const rawCouponSchema = z.object({
   // 引號、反斜線、控制字元會讓 JSON.stringify 組出的 key 變長或難以比對，正常的編號不會有
   coupon_id: z
@@ -38,16 +41,16 @@ const rawCouponSchema = z.object({
     .max(200)
     .regex(/^[^"\\\p{Cc}]+$/u),
   coupon_name: z.string(),
-  discount_type: z.string().max(50),
+  discount_type: typeName,
   discount: anything,
   is_multiple_use: z.boolean(),
   is_affect_to_payment: flag,
   limited_usage_count: anything,
   limited_usage_limit: anything,
-  condition_type: z.string().max(50),
-  // PHP 的空物件會輸出成 []
-  conditions: z.union([conditionsSchema, z.array(z.unknown()).max(0)]).nullish(),
-  condition_info: z.string().nullish(),
+  condition_type: typeName,
+  conditions: anything,
+  // 只用於顯示與判斷 appliesToDiscounted（看不出來是 null）；不是字串時當作沒有說明文字
+  condition_info: anything.transform((v) => (typeof v === 'string' ? v : '')),
   distribute_targets: anything,
   start_date: z.string().max(30),
   end_date: optionalText(30),
@@ -103,6 +106,13 @@ function parseEligibility(raw: RawCoupon, conditions: RawConditions): CouponInpu
   return { type: 'unknown' };
 }
 
+/** 沒有條件：null、不存在、[]（PHP 的空物件會輸出成 []）。其他不是物件的形狀回傳 null（看不懂）。 */
+function parseConditions(raw: unknown): RawConditions | null {
+  if (raw == null || (Array.isArray(raw) && raw.length === 0)) return {};
+  const r = conditionsSchema.safeParse(raw);
+  return r.success ? r.data : null;
+}
+
 type Parsed = { ok: true; coupon: CouponInput } | { ok: false; path: string; code: string };
 
 function toCoupon(raw: RawCoupon, toText: typeof htmlToText): Parsed {
@@ -132,7 +142,8 @@ function toCoupon(raw: RawCoupon, toText: typeof htmlToText): Parsed {
     value = r.data;
   } else unusable('不認得的折扣方式');
 
-  const conditions: RawConditions = raw.conditions && !Array.isArray(raw.conditions) ? raw.conditions : {};
+  const parsedConditions = parseConditions(raw.conditions);
+  const conditions = parsedConditions ?? {};
   const eligibility = parseEligibility(raw, conditions);
   if (eligibility.type === 'unknown')
     unusable(['custom_genre', 'site_ids', 'payment'].includes(raw.condition_type) ? '適用範圍無法解析' : '不認得的適用條件');
@@ -141,13 +152,13 @@ function toCoupon(raw: RawCoupon, toText: typeof htmlToText): Parsed {
   const maxItemPrice = maxPriceSchema.safeParse(conditions.maximum_applicable_price);
   const minSpend = priceSumSchema.safeParse(conditions.price_sum);
   const post = postConditionSchema.safeParse(conditions.post_condition);
-  if (!maxItemPrice.success || !minSpend.success || !post.success) unusable('條件無法解析');
+  if (!parsedConditions || !maxItemPrice.success || !minSpend.success || !post.success) unusable('條件無法解析');
   const count = usageSchema.safeParse(raw.limited_usage_count);
   const limit = usageSchema.safeParse(raw.limited_usage_limit);
   // 有次數上限、卻不知道用了幾次：不能當成沒有限制的券
   if (!count.success || !limit.success || (limit.data != null && count.data == null)) unusable('使用次數無法解析');
 
-  const conditionText = raw.condition_info ? toText(raw.condition_info, CONDITION_TEXT_MAX) : '';
+  const conditionText = raw.condition_info === '' ? '' : toText(raw.condition_info, CONDITION_TEXT_MAX);
   const name = truncateChars(normalizeSpaces(raw.coupon_name), 300) || raw.coupon_id;
   const coupon: CouponInput = {
     id: raw.coupon_id,

@@ -297,6 +297,38 @@ async function main() {
       JSON.stringify(emptyOpen),
     );
 
+    // 查價途中佇列一直在動：儀表板會重讀資料，但走勢沒變就不重建圖表（設定 canvas.width 會清空畫布，用它來數）
+    await expand(WORKS[0]!);
+    const resets = async (action: () => Promise<unknown>) => {
+      await evaluate(
+        cdp,
+        long,
+        `(() => { const c = document.querySelector('[data-testid="trend-chart"]'); const p = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, 'width'); window.__resets = 0; Object.defineProperty(c, 'width', { configurable: true, get() { return p.get.call(this); }, set(v) { window.__resets++; p.set.call(this, v); } }); return true; })()`,
+      );
+      await action();
+      await sleep(500);
+      return (await evaluate(cdp, long, 'window.__resets')) as number;
+    };
+    let reloads = 0;
+    const byQueue = await resets(async () => {
+      for (let i = 1; i <= 5; i++) {
+        await evaluate(
+          cdp,
+          driver,
+          `chrome.storage.local.get('queues').then(({ queues }) => chrome.storage.local.set({ queues: { ...queues, productInfo: { ...queues.productInfo, nextAt: new Date(Date.now() + ${i}).toISOString() } } })).then(() => true)`,
+        );
+        reloads++;
+        await sleep(150);
+      }
+    });
+    // 對照組：DLWatcher 關掉後走勢真的換了，圖表要重建，也證明上面數得到
+    const byContent = await resets(() => send({ type: 'setSettings', partial: { dlwatcherEnabled: false } }));
+    record(
+      '查價佇列變動時不重建走勢圖；走勢內容改變時才重建（§2 F7）',
+      byQueue === 0 && byContent > 0,
+      `佇列寫入 ${reloads} 次 → 重設畫布 ${byQueue} 次；走勢換成自己的紀錄 → ${byContent} 次`,
+    );
+
     const longErrors = pageErrors.filter((p) => p.sid === long);
     record('在不同列之間切換走勢圖，頁面不拋錯', longErrors.length === 0, longErrors[0]?.text.slice(0, 160) ?? 'none');
 

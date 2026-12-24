@@ -1,8 +1,8 @@
 // F14 優惠券：同步狀態與「立即同步」（popup、儀表板共用）、持有的券清單（儀表板）。
 // 券名與條件是外部資料，只當純文字顯示（§3.2.1）；不提供優惠券管理頁的連結（§3.4）。
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
-import { couponConditionSummary, couponPeriod, syncStatusView } from '../lib/coupons/status';
+import { couponConditionSummary, couponPeriod, invalidFieldsText, syncStatusView } from '../lib/coupons/status';
 import { isoToMs, localDate, localMonthDayTime, nowIso } from '../lib/dates';
 import { reasonText, send } from '../lib/ext-client';
 import type { Coupon, CouponSyncState } from '../lib/models';
@@ -37,13 +37,15 @@ function useCoupons(): CouponData | null {
   return data;
 }
 
-/** 按下「立即同步」後最多等多久（content script 的請求 30 秒逾時）。 */
-const RESULT_WAIT_MS = 40_000;
+/** 按下「立即同步」後最多等多久（background 找分頁最多約 15 秒，content script 的請求 30 秒逾時）。 */
+const RESULT_WAIT_MS = 50_000;
 
 function SyncStatus({ coupons, sync }: CouponData) {
   const [busy, setBusy] = useState(false);
-  /** 正在等哪個時間之後的結果。 */
+  /** 正在等哪個時間之後的結果。按下去就開始算：background 沒有回覆時也會逾時，按鈕不會一直停用。 */
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
+  /** 目前這一次「立即同步」的編號；逾時或又按了一次之後，之前那次的回覆不處理。 */
+  const attempt = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const view = syncStatusView(sync, coupons.length);
   const done = waitingSince !== null && sync.lastResultAt !== undefined && isoToMs(sync.lastResultAt) >= waitingSince;
@@ -52,20 +54,28 @@ function SyncStatus({ coupons, sync }: CouponData) {
   useEffect(() => {
     if (!waiting) return;
     const timer = setTimeout(() => {
+      attempt.current++;
       setWaitingSince(null);
       setError('沒有收到同步結果，請重新整理 DLsite 頁面後再試');
     }, RESULT_WAIT_MS);
     return () => clearTimeout(timer);
   }, [waiting]);
 
-  const run = async (type: 'syncCouponsNow' | 'clearCoupons') => {
-    const startedAt = Date.now();
+  const syncNow = async () => {
+    const mine = ++attempt.current;
+    setWaitingSince(Date.now());
+    setError(null);
+    const r = await send({ type: 'syncCouponsNow' });
+    if (r.ok || mine !== attempt.current) return;
+    setWaitingSince(null);
+    setError(reasonText(r.reason) ?? null);
+  };
+  const clear = async () => {
     setBusy(true);
     setError(null);
-    const r = await send({ type });
+    const r = await send({ type: 'clearCoupons' });
     setBusy(false);
     if (!r.ok) setError(reasonText(r.reason) ?? null);
-    else if (type === 'syncCouponsNow') setWaitingSince(startedAt);
   };
 
   return (
@@ -79,7 +89,7 @@ function SyncStatus({ coupons, sync }: CouponData) {
           className="shrink-0 rounded border border-gray-300 px-2 py-0.5 text-gray-700 hover:bg-gray-100 disabled:opacity-50"
           disabled={busy || waiting}
           data-testid="coupon-sync-now"
-          onClick={() => void run('syncCouponsNow')}
+          onClick={() => void syncNow()}
         >
           立即同步
         </button>
@@ -90,7 +100,7 @@ function SyncStatus({ coupons, sync }: CouponData) {
           className="mt-1 text-blue-700 underline disabled:opacity-50"
           disabled={busy}
           data-testid="coupon-clear"
-          onClick={() => void run('clearCoupons')}
+          onClick={() => void clear()}
         >
           清空本機的券
         </button>
@@ -138,10 +148,16 @@ export function CouponPanel({ list = false }: { list?: boolean }) {
   if (!data) return null;
   const coupons = [...data.coupons].sort((a, b) => a.expiresAt.localeCompare(b.expiresAt));
   const now = nowIso();
+  const invalidFields = list ? invalidFieldsText(data.sync) : null;
   return (
     <section className={list ? 'mt-6' : 'mt-3 border-t border-gray-200 pt-2'} aria-label="優惠券" data-testid="coupon-panel">
       <h2 className={list ? 'mb-2 font-bold' : 'mb-1 text-xs font-bold'}>優惠券</h2>
       <SyncStatus coupons={data.coupons} sync={data.sync} />
+      {invalidFields && (
+        <p className="mt-1 text-xs text-amber-800" data-testid="coupon-invalid-fields">
+          無法解析的欄位：{invalidFields}
+        </p>
+      )}
       {list && coupons.length > 0 && (
         <>
           <ul className="mt-2 divide-y divide-gray-100 rounded border border-gray-200" data-testid="coupon-list">

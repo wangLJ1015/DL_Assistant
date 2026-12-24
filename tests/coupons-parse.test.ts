@@ -9,7 +9,7 @@ import { couponSyncResultSchema } from '../src/lib/messages';
 
 const FIXTURE = readFileSync(join(import.meta.dirname, 'fixtures/coupon-list.json'), 'utf8');
 const RAW = JSON.parse(FIXTURE) as Record<string, unknown>[];
-/** Node 沒有 DOMParser；真的 htmlToText 由 verify:m7 在 Chrome 裡測。 */
+/** Node 沒有 DOMParser；htmlToText 由 text.test.ts（linkedom）與 verify:m7（Chrome）測。 */
 const toText = (html: string, max: number) =>
   html
     .replace(/<[^>]*>/g, ' ')
@@ -128,6 +128,30 @@ describe('parseCouponList', () => {
     expect(why(one({ conditions: [] }))).toEqual([false, '適用範圍無法解析']);
     for (const r of [one({ discount_type: 'point' }), one({ distribute_targets: 1 }, 2)])
       expect(couponInputSchema.safeParse(r.coupons[0]).success).toBe(true);
+  });
+
+  it.each<[string, Record<string, unknown>, string | undefined]>([
+    ['condition_info false', { condition_info: false }, undefined],
+    ['condition_info []', { condition_info: [] }, undefined],
+    ['condition_info null', { condition_info: null }, undefined],
+    ['conditions as a string', { conditions: 'x' }, '適用範圍無法解析'],
+    ['conditions as a non-empty array', { conditions: [1] }, '適用範圍無法解析'],
+    ['condition_type null', { condition_type: null }, '不認得的適用條件'],
+    ['condition_type missing', { condition_type: undefined }, '不認得的適用條件'],
+    ['discount_type null', { discount_type: null }, '不認得的折扣方式'],
+    ['discount_type missing', { discount_type: undefined }, '不認得的折扣方式'],
+  ])('an unexpected shape never drops the whole coupon: %s (§5.4)', (_, over, reason) => {
+    const r = one(over);
+    expect(r.invalid).toEqual([]);
+    expect(r.coupons[0]).toMatchObject({ plannerUsable: reason === undefined });
+    expect(r.coupons[0]!.unusableReason).toBe(reason);
+    expect(couponInputSchema.safeParse(r.coupons[0]).success).toBe(true);
+  });
+
+  it('a payment coupon with unreadable conditions is not treated as having no conditions', () => {
+    // 樓層讀最外層的 distribute_targets，和 conditions 無關；門檻看不懂就不能試算
+    expect(one({ conditions: 'x' }, 2).coupons[0]).toMatchObject({ plannerUsable: false, unusableReason: '條件無法解析' });
+    expect(one({ conditions: null }, 2).coupons[0]).toMatchObject({ plannerUsable: true, minSpend: 0 });
   });
 
   it('usage is kept only when both numbers are known (§10.2 i)', () => {

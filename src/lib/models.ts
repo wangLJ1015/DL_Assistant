@@ -173,9 +173,11 @@ export const couponSchema = z
 export type Coupon = z.infer<typeof couponSchema>;
 
 /**
- * 優惠券同步狀態（§5.4）。empty：讀到 [] 但本機原本有券；unparsable：JSON.parse 失敗；unreadable：非空陣列但全部解析失敗。
+ * 優惠券同步狀態（§5.4）。empty：讀到 [] 但本機還有沒過期的券；unparsable：JSON.parse 失敗；unreadable：非空陣列但全部解析失敗。
  * 第一次同步還沒有結果時 lastResult 省略。
  */
+/** 解析失敗的欄位與錯誤種類（只有名稱與代碼，沒有原始值，§3.3）。最多記幾種。 */
+export const MAX_INVALID_FIELDS = 20;
 export const couponSyncStateSchema = z
   .object({
     lastSuccessAt: isoSchema.optional(),
@@ -185,6 +187,12 @@ export const couponSyncStateSchema = z
     lastResultAt: isoSchema.optional(),
     lastResult: z.enum(['ok', 'empty', 'notLoggedIn', 'failed', 'unparsable', 'unreadable']).optional(),
     invalidCount: z.number().int().min(0).max(10_000),
+    invalidFields: z
+      .array(z.object({ path: z.string().max(60), code: z.string().max(50), count: z.number().int().min(1).max(10_000) }).strict())
+      .max(MAX_INVALID_FIELDS)
+      .optional(),
+    /** lastResult 是 failed、而且 DLsite 有回應時的狀態碼。 */
+    httpStatus: z.number().int().min(0).max(999).optional(),
   })
   .strict();
 export type CouponSyncState = z.infer<typeof couponSyncStateSchema>;

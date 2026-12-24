@@ -6,7 +6,7 @@ import { isBackgroundSender, toContentMessageSchema } from '../src/content/sync-
 import { apiGet } from '../src/lib/api/endpoints';
 import { handleContentMessage } from '../src/lib/content-handlers';
 import { couponAppliesTo } from '../src/lib/coupons/eligibility';
-import { syncStatusView } from '../src/lib/coupons/status';
+import { invalidFieldsText, syncStatusView } from '../src/lib/coupons/status';
 import { checkExpiringCoupons, clearCoupons, setCouponReserved, syncCouponsNow } from '../src/lib/coupons/sync';
 import {
   shouldSyncReplySchema,
@@ -239,6 +239,82 @@ describe('sync results (§5.4 table)', () => {
     expect(await readCouponSync()).toMatchObject({ lastResult: 'ok', invalidCount: 0, lastSuccessAt: at(0) });
   });
 
+  it('[] with only expired coupons left is a success and clears them, so it is asked again after 6 hours, not 1 (v0.23)', async () => {
+    await sync(okResult([input({ expiresAt: at(HOUR) })]));
+    const [key] = [...(await readCoupons()).keys()];
+    await setCouponReserved(key!, true);
+    next();
+    await sync(okResult([]));
+    expect((await readCoupons()).size).toBe(0);
+    expect(await readCouponSync()).toMatchObject({ lastResult: 'ok', invalidCount: 0, lastSuccessAt: at(6 * HOUR) });
+    expect((await readSettings()).reservedCouponKeys).toEqual([]);
+    vi.setSystemTime(T0 + 6 * HOUR + 2 * HOUR);
+    expect(await ask(page())).toEqual({ sync: false });
+  });
+
+  it('[] keeps everything while one coupon is still valid', async () => {
+    await sync(okResult([input({ id: 'old', name: 'old', expiresAt: at(HOUR) }), input({ name: 'valid' })]));
+    next();
+    await sync(okResult([]));
+    expect(await names()).toEqual(['old', 'valid']);
+    expect((await readCouponSync()).lastResult).toBe('empty');
+  });
+
+  it('records which fields failed and why, without any raw value (§5.4, §3.3)', async () => {
+    const invalid = [
+      { index: 0, path: 'end_date', code: 'invalid_date' },
+      { index: 1, path: 'end_date', code: 'invalid_date' },
+      { index: 2, path: 'SECRET 値', code: 'SECRET VALUE' },
+    ];
+    await sync({ status: 'ok', coupons: [input(), { ...input(), value: 'SECRET' }], total: 5, invalid });
+    const state = await readCouponSync();
+    expect(state.invalidFields).toEqual([
+      { path: 'end_date', code: 'invalid_date', count: 2 },
+      { path: '?', code: '?', count: 1 },
+      { path: 'value', code: expect.stringMatching(/^[a-z_]+$/), count: 1 },
+    ]);
+    expect(state.invalidCount).toBe(4);
+    expect(JSON.stringify(state)).not.toContain('SECRET');
+    expect(invalidFieldsText(state)).toContain('end_date（invalid_date）2 張');
+    // 下一次成功後不留著
+    next();
+    await sync(okResult([input()]));
+    expect(await readCouponSync()).not.toHaveProperty('invalidFields');
+    expect(invalidFieldsText(await readCouponSync())).toBeNull();
+  });
+
+  it('keeps at most 20 kinds of failed fields', async () => {
+    const invalid = Array.from({ length: 30 }, (_, index) => ({ index, path: `f${index}`, code: 'x' }));
+    await sync({ status: 'ok', coupons: [], total: 30, invalid });
+    expect(await readCouponSync()).toMatchObject({ lastResult: 'unreadable', invalidCount: 30 });
+    expect((await readCouponSync()).invalidFields).toHaveLength(20);
+  });
+
+  it('records the HTTP status of a failure, and drops it after the next result', async () => {
+    await sync({ status: 'failed', httpStatus: 503 });
+    const state = await readCouponSync();
+    expect(state).toMatchObject({ lastResult: 'failed', httpStatus: 503 });
+    expect(syncStatusView(state, 0).text).toContain('同步失敗（HTTP 503）');
+    next();
+    await sync({ status: 'failed' });
+    expect(await readCouponSync()).not.toHaveProperty('httpStatus');
+  });
+
+  it('a coupon that fails to parse once keeps its reserved mark until a complete sync (v0.23)', async () => {
+    await sync(okResult([input(), input({ id: 'c2' }), input({ id: 'c3', expiresAt: at(HOUR) })]));
+    const [k1, k2, k3] = [...(await readCoupons()).keys()] as [string, string, string];
+    for (const k of [k1, k2, k3]) await setCouponReserved(k, true);
+    next();
+    await sync(okResult([input({ id: 'c2' })], 1)); // c1 這次解析失敗；c3 已經過期
+    expect((await readSettings()).reservedCouponKeys).toEqual([k1, k2]);
+    next();
+    await sync(okResult([input(), input({ id: 'c2' })]));
+    expect((await readSettings()).reservedCouponKeys).toEqual([k1, k2]);
+    next();
+    await sync(okResult([input({ id: 'c2' })]));
+    expect((await readSettings()).reservedCouponKeys).toEqual([k2]);
+  });
+
   it('identical coupons get different keys and are both kept (§10.2 l)', async () => {
     await sync(okResult([input(), input(), input({ expiresAt: at(20 * DAY) })]));
     expect([...(await readCoupons()).keys()]).toEqual([
@@ -301,10 +377,10 @@ describe('clearCoupons and setCouponReserved', () => {
 });
 
 describe('syncCouponsNow (F14)', () => {
-  type Tab = { id: number; status?: string; discarded?: boolean; active?: boolean; windowId?: number };
+  type Tab = { id: number; status?: string; discarded?: boolean; frozen?: boolean; active?: boolean; windowId?: number };
   const sent: number[] = [];
-  /** `alive`：有 content script 的分頁；收到 syncNow 後照一般流程問一次。 */
-  function tabs(list: Tab[], alive: number[]) {
+  /** `alive`：有 content script 的分頁；`stuck`：送得到但一直不回應的分頁。 */
+  function tabs(list: Tab[], alive: number[], stuck: number[] = []) {
     sent.length = 0;
     vi.spyOn(fakeBrowser.tabs, 'query').mockResolvedValue(list.map((t) => ({ status: 'complete', discarded: false, ...t })) as never);
     vi.spyOn(fakeBrowser.windows, 'getLastFocused').mockResolvedValue({ id: 7 } as never);
@@ -312,6 +388,7 @@ describe('syncCouponsNow (F14)', () => {
       expect(msg).toEqual({ type: 'syncNow' });
       expect(opts).toEqual({ frameId: 0 });
       sent.push(id);
+      if (stuck.includes(id)) return new Promise(() => undefined);
       if (!alive.includes(id)) throw new Error('Could not establish connection. Receiving end does not exist.');
       return { ok: true };
     }) as never);
@@ -372,6 +449,61 @@ describe('syncCouponsNow (F14)', () => {
     tabs([{ id: 9 }], [9]);
     expect(await syncCouponsNow()).toEqual({ ok: false, reason: 'syncing' });
     expect(sent).toEqual([]);
+  });
+
+  describe('tabs that never reply (v0.23)', () => {
+    beforeEach(() => void vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: T0 }));
+
+    it('moves on after 3 seconds, and the grant goes to the tab that answered', async () => {
+      tabs([{ id: 1, active: true, windowId: 7 }, { id: 2 }], [2], [1]);
+      const reply = syncCouponsNow();
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(sent).toEqual([1]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await reply).toEqual({ ok: true });
+      expect(sent).toEqual([1, 2]);
+      // 卡住的分頁之後恢復，也不能用別人的授權
+      expect(await fakeBrowser.storage.session.get(SESSION_KEYS.pendingManual)).toMatchObject({
+        [SESSION_KEYS.pendingManual]: { tabId: 2 },
+      });
+    });
+
+    it('gives up after 15 seconds in total and gives the cooldown back', async () => {
+      const ids = Array.from({ length: 20 }, (_, i) => i + 1);
+      tabs(
+        ids.map((id) => ({ id })),
+        [],
+        ids,
+      );
+      const reply = syncCouponsNow();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await reply).toEqual({ ok: false, reason: 'noDlsiteTab' });
+      expect(sent).toHaveLength(5);
+      expect(await fakeBrowser.storage.session.get(SESSION_KEYS.pendingManual)).toEqual({});
+      tabs([{ id: 30 }], [30]);
+      expect(await syncCouponsNow()).toEqual({ ok: true });
+    });
+
+    it('a slow tab that did start syncing counts as started', async () => {
+      tabs([{ id: 1 }], [], [1]);
+      const reply = syncCouponsNow();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect((await ask(page(1))).sync).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await reply).toEqual({ ok: true });
+    });
+  });
+
+  it('skips tabs that Chrome reports as frozen (v0.23)', async () => {
+    tabs(
+      [
+        { id: 1, active: true, windowId: 7, frozen: true },
+        { id: 2, frozen: false },
+      ],
+      [1, 2],
+    );
+    expect(await syncCouponsNow()).toEqual({ ok: true });
+    expect(sent).toEqual([2]);
   });
 
   it('without a usable tab: explains, revokes the grant and gives the cooldown back', async () => {

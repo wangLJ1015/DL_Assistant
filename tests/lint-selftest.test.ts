@@ -97,6 +97,14 @@ describe('lint fixtures', () => {
       'tests/lint-fixtures/ts/text-inner-html.ts',
       'tests/lint-fixtures/content/import-models.ts',
       'tests/lint-fixtures/content/import-coupon-sync.ts',
+      // v0.23（M7 審查）
+      'tests/lint-fixtures/ts/dom-parser-alias.ts',
+      'tests/lint-fixtures/ts/dom-parser-destructure.ts',
+      'tests/lint-fixtures/ts/parse-html-unsafe.ts',
+      'tests/lint-fixtures/ts/parse-html-unsafe-destructure.ts',
+      'tests/lint-fixtures/ts/set-html-unsafe-computed.ts',
+      'tests/lint-fixtures/ts/text-parse-html-unsafe.ts',
+      'tests/lint-fixtures/ts/endpoints-dom-parser.ts',
     ];
     for (const r of required) expect(covered.has(r), r).toBe(true);
   });

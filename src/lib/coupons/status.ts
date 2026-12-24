@@ -7,7 +7,7 @@ const when = (iso: string) => `${localDate(iso)} ${localMonthDayTime(iso).split(
 export interface SyncStatusView {
   text: string;
   tone: 'info' | 'warn';
-  /** 顯示「清空本機的券」（只有讀到 []、本機原本有券時）。 */
+  /** 顯示「清空本機的券」（只有讀到 []、本機還有沒過期的券時）。 */
   canClear: boolean;
 }
 
@@ -26,7 +26,7 @@ export function syncStatusView(state: CouponSyncState, count: number): SyncStatu
     case 'notLoggedIn':
       return warn(`未登入，${last}`);
     case 'failed':
-      return warn(`同步失敗，已保留上次的資料（${last}）`);
+      return warn(`同步失敗${state.httpStatus !== undefined ? `（HTTP ${state.httpStatus}）` : ''}，已保留上次的資料（${last}）`);
     case 'unparsable':
       return warn(`無法讀取（未登入或 API 改版），已保留上次的資料（${last}）`);
     case 'unreadable':
@@ -34,6 +34,12 @@ export function syncStatusView(state: CouponSyncState, count: number): SyncStatu
     case 'empty':
       return warn('這次同步沒有讀到任何券。如果你已登入而且券確實都用完了，按「清空本機的券」。', true);
   }
+}
+
+/** 解析失敗的欄位（§5.4）：只有欄位名稱、錯誤代碼、張數。沒有失敗時是 null。 */
+export function invalidFieldsText(state: CouponSyncState): string | null {
+  if (!state.invalidFields?.length) return null;
+  return state.invalidFields.map((f) => `${f.path || '整筆資料'}（${f.code}）${f.count} 張`).join('、');
 }
 
 /** 適用範圍與門檻的一行摘要。 */

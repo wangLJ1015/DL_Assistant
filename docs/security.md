@@ -12,7 +12,7 @@ DLsite 頁面是已登入的狀態，DLWatcher 是第三方網站，優惠券說
 - 外部資料只用 `textContent` 或 React 的預設跳脫顯示。
 - 禁止把任何外部字串指派給**屬於目前文件的元素**的 `innerHTML`、`outerHTML`、`insertAdjacentHTML`，**即使元素還沒插入頁面**（在 content script 裡，`<img onerror>` 會在 DLsite 頁面執行）。也禁止 `document.write`、`Range.createContextualFragment`、`dangerouslySetInnerHTML`。
 - 含 HTML 的欄位（`condition_info`）只在 content script 用 `new DOMParser().parseFromString(html, 'text/html')` 解析（`DOMParser` 產生的是惰性文件，不執行腳本、不載入圖片），先移除 `script, style, template, noscript, iframe, object` 元素，再取 `doc.body.textContent`，空白正規化、截斷到 2,000 字後存成 `conditionText`。**原始 HTML 不儲存、不傳給 background。** Service worker 沒有 `DOMParser`，這一步不能搬到 background。
-- `lib/text.ts` 的 `htmlToText()` 是唯一使用 `DOMParser` 的地方，回傳型別是 `string`。解析出的節點不能 `append`、`importNode`、`adoptNode` 到任何文件（節點一進入活的文件，`<img onerror>` 就會執行），只能讀 `textContent`。`textContent` 會把相鄰段落的文字黏在一起，所以解析前先在 `<br>`、`</p>` 等標籤前補一個空白。以上由 ESLint 強制（v0.21）：`DOMParser` 只能出現在 `lib/text.ts`，`lib/text.ts` 裡不能插入節點、不能讀寫 `innerHTML`。
+- `lib/text.ts` 的 `htmlToText()` 是唯一使用 `DOMParser` 的地方，回傳型別是 `string`。解析出的節點不能 `append`、`importNode`、`adoptNode` 到任何文件（節點一進入活的文件，`<img onerror>` 就會執行），只能讀 `textContent`。`textContent` 會把相鄰段落的文字黏在一起，所以解析前先在 `<br>`、`</p>` 等標籤前補一個空白。以上由 ESLint 強制（v0.21）：`DOMParser` 只能出現在 `lib/text.ts`，`lib/text.ts` 裡不能插入節點、不能讀寫 `innerHTML`。v0.23（M7 審查）：`DOMParser` 改由 `no-restricted-globals` 擋（原本 `const P = DOMParser; new P()` 可以繞過），所有檔案（包含 `lib/text.ts`）另外禁止 `parseHTML`、`parseHTMLUnsafe`、`setHTML`、`setHTMLUnsafe`、`createContextualFragment`、`createHTMLDocument`，用解構或 `['…']` 取用也算。
 - v1 不保留說明裡的 `<a href>` 連結，只顯示文字。
 - Chart.js 只用內建的 canvas tooltip；要自訂 tooltip 就用 React 元件渲染，不用 `innerHTML`。
 - ESLint 加上 `eslint-plugin-no-unsanitized` 與 `react/no-danger`，CI 失敗就不能合併。
@@ -211,7 +211,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
   | content script 的 `img.src = …`、`el.setAttribute('href', …)`、`el.click()`、`document.createElement('img')`、`chrome.storage.local.get(…)` | `no-restricted-syntax`（content script 專用設定，§3.2.5） |
   | content script 的 `el.style.x = …`、`setAttributeNS(null, 'style', …)`、`setAttributeNode`、含 `url(` 的字串、`new CSSStyleSheet()`、`window.onmessage = …`、`const c = chrome`、`chrome['storage']` | `no-restricted-syntax` |
   | `dlsite-content.ts` 的 `import './background'`、content script import `lib/models.ts`（`import type` 除外）、`lib/coupons/sync.ts` | `no-restricted-imports` |
-  | `lib/text.ts` 以外的 `new DOMParser()`、`globalThis.DOMParser`；`lib/text.ts` 裡的 `append(…)`、`innerHTML` | `no-restricted-syntax`／`no-restricted-globals` |
+  | `lib/text.ts` 以外的 `new DOMParser()`、`const P = DOMParser`、`globalThis.DOMParser`；任何檔案的 `parseHTMLUnsafe`、`setHTMLUnsafe`（含解構）；`lib/text.ts` 裡的 `append(…)`、`innerHTML` | `no-restricted-syntax`／`no-restricted-globals` |
 - 單元測試：`buildWorkUrl` 對所有分站列舉值、`nav.ts` 的每個常數，都不能產生 `/home/mypage/coupon`、加入購物車的路徑、`/buy` 或任何帳號設定路徑。
 - 注入 DLsite 頁面的 UI 不放任何網址（§3.2.5）。
 - 擴充功能不提供「一鍵加入購物車」「前往結帳」「套用優惠券」這類按鈕。

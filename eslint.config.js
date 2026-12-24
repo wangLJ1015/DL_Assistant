@@ -83,10 +83,21 @@ const BRAND_SYNTAX = [
 const DATE_SYNTAX = [sel(`NewExpression[callee.name='Date'][arguments.length=1]`, '§5.5：日期請用 lib/dates.ts')];
 
 /** §3.2.1：只有 src/lib/text.ts 可以解析 HTML（輸出純文字）。 */
-const HTML_PARSE_SYNTAX = [
-  sel(`NewExpression[callee.name='DOMParser']`, '§3.2.1：HTML 轉文字只能用 lib/text.ts 的 htmlToText()'),
-  sel(`MemberExpression[property.name=/^(DOMParser|parseFromString)$/]`, '§3.2.1：HTML 轉文字只能用 lib/text.ts 的 htmlToText()'),
+const HTML_PARSE_MESSAGE = '§3.2.1：HTML 轉文字只能用 lib/text.ts 的 htmlToText()';
+/** 名稱出現在取屬性（a.b、a['b']）或解構（const { b } = a）裡都算。 */
+const banNames = (names, message) => [
+  sel(`MemberExpression[property.name=${names}]`, message),
+  sel(`MemberExpression[computed=true][property.value=${names}]`, message),
+  sel(`ObjectPattern > Property[key.name=${names}]`, message),
+  sel(`ObjectPattern > Property[key.value=${names}]`, message),
 ];
+/** 其他能把字串變成節點的方法：不執行腳本的保證比 DOMParser 弱，連 text.ts 也不能用（v0.23，M7 審查）。 */
+const HTML_SINK_SYNTAX = banNames(
+  '/^(parseHTML|parseHTMLUnsafe|setHTML|setHTMLUnsafe|createContextualFragment|createHTMLDocument)$/',
+  HTML_PARSE_MESSAGE,
+);
+/** 直接寫 DOMParser 這個全域由 no-restricted-globals 擋（HTML_PARSE_GLOBAL），const P = DOMParser 也擋得到。 */
+const HTML_PARSE_SYNTAX = [...banNames('/^(DOMParser|parseFromString)$/', HTML_PARSE_MESSAGE), ...HTML_SINK_SYNTAX];
 /** §3.2.1：解析出的節點不能放進任何文件，text.ts 只能讀 textContent。 */
 const TEXT_FILE_SYNTAX = [
   sel(
@@ -94,6 +105,7 @@ const TEXT_FILE_SYNTAX = [
     '§3.2.1：解析出的節點不能放進任何文件',
   ),
   sel(`MemberExpression[property.name=/^(innerHTML|outerHTML|getAttribute)$/]`, '§3.2.1：只能讀 textContent'),
+  ...HTML_SINK_SYNTAX,
 ];
 
 /** 全部檔案都適用。 */
@@ -187,6 +199,8 @@ const NET_GLOBALS = [
   { name: 'EventSource', message: '§3.4：對外請求只能用 apiGet' },
   { name: 'WebSocket', message: '§3.4：對外請求只能用 apiGet' },
 ];
+/** §3.2.1：只有 lib/text.ts 例外。 */
+const HTML_PARSE_GLOBAL = [{ name: 'DOMParser', message: HTML_PARSE_MESSAGE }];
 const FETCH_GLOBAL = [{ name: 'fetch', message: '§3.4：對外請求只能用 lib/api/endpoints.ts 的 apiGet' }];
 const NAV_GLOBALS = [
   { name: 'open', message: '§3.4：禁止 open()' },
@@ -282,7 +296,7 @@ export default tseslint.config(
       'no-restricted-imports': ['error', { paths: JSX_RUNTIME_PATHS }],
       // §3.4 第 3 層、§5.5、§3.2.3、§3.2.4
       'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX, HTML_PARSE_SYNTAX),
-      'no-restricted-globals': ['error', ...FETCH_GLOBAL, ...NET_GLOBALS, ...NAV_GLOBALS],
+      'no-restricted-globals': ['error', ...FETCH_GLOBAL, ...NET_GLOBALS, ...NAV_GLOBALS, ...HTML_PARSE_GLOBAL],
       'no-restricted-properties': ['error', ...NET_PROPS, ...DATE_PROPS],
     },
   },
@@ -309,7 +323,10 @@ export default tseslint.config(
   // 唯一可以用 DOMParser 的檔案
   {
     files: ['src/lib/text.ts'],
-    rules: { 'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX, TEXT_FILE_SYNTAX) },
+    rules: {
+      'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX, TEXT_FILE_SYNTAX),
+      'no-restricted-globals': ['error', ...FETCH_GLOBAL, ...NET_GLOBALS, ...NAV_GLOBALS],
+    },
   },
   // 唯一可以解析日期字串的檔案
   {
@@ -322,14 +339,14 @@ export default tseslint.config(
   // 唯一可以呼叫 fetch 的檔案
   {
     files: ['src/lib/api/endpoints.ts'],
-    rules: { 'no-restricted-globals': ['error', ...NET_GLOBALS, ...NAV_GLOBALS] },
+    rules: { 'no-restricted-globals': ['error', ...NET_GLOBALS, ...NAV_GLOBALS, ...HTML_PARSE_GLOBAL] },
   },
   // content script（§3.2.5）
   {
     files: CONTENT_FILES,
     rules: {
       'no-restricted-syntax': syntax(NAV_SYNTAX, BRAND_SYNTAX, DATE_SYNTAX, COMMON_SYNTAX, HTML_PARSE_SYNTAX, CONTENT_SYNTAX),
-      'no-restricted-globals': ['error', ...FETCH_GLOBAL, ...NET_GLOBALS, ...NAV_GLOBALS, ...CONTENT_GLOBALS],
+      'no-restricted-globals': ['error', ...FETCH_GLOBAL, ...NET_GLOBALS, ...NAV_GLOBALS, ...HTML_PARSE_GLOBAL, ...CONTENT_GLOBALS],
       'no-restricted-imports': [
         'error',
         {

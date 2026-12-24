@@ -47,6 +47,7 @@
     "eslint-plugin-react": "^7.37.5",
     "fake-indexeddb": "^6.2.8",
     "globals": "^17.14.0",
+    "linkedom": "0.18.15",
     "prettier": "^3.10.1",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",

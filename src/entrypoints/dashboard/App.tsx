@@ -219,7 +219,7 @@ export function App() {
   }, [data, filter]);
 
   const selectedRow = rows.find((r) => r.item.id === selected);
-  // 記住結果：buildTrend 每次都回傳新物件，不記住的話每次 render 都會銷毀並重建圖表
+  // 記住結果，不用每次 render 都重算；內容沒變時不重建圖表由 TrendChart 處理
   const trend = useMemo(
     () => (data && selectedRow ? buildTrend(selectedRow.history, selectedRow.log, data.settings) : null),
     [data, selectedRow],

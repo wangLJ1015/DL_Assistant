@@ -351,6 +351,14 @@ async function main() {
         list.status.includes('有 1 張券無法解析'),
       `${list.status}｜${list.rows[0]}`,
     );
+    const invalidFields = String(
+      await evaluate(cdp, dash, `document.querySelector('[data-testid="coupon-invalid-fields"]')?.textContent ?? ''`),
+    );
+    record(
+      '儀表板寫出哪個欄位解析失敗，不含原始值（§5.4）',
+      invalidFields.includes('end_date（invalid_date）1 張') && !invalidFields.includes('SECRET'),
+      invalidFields,
+    );
     await shot(dash, 'dashboard-coupons');
     await shot(driver, 'popup-coupons');
 
@@ -436,7 +444,7 @@ async function main() {
     await sleep(800);
     record(
       '不是由「立即同步」產生的 syncNow 不能略過 6 小時的限制（§5.4）',
-      couponRequests.length === 0,
+      direct === true && couponRequests.length === 0,
       `content script 有回應=${direct}；請求 ${couponRequests.length} 次`,
     );
 
@@ -528,6 +536,87 @@ async function main() {
       '沒有開著的 DLsite 分頁時說明原因、不發請求；開了頁面可以馬上再按（F14）',
       noTab === true && afterOpen?.lastResult === 'ok' && couponRequests.length === 1,
       `${String(noTabText)}；之後請求 ${couponRequests.length} 次`,
+    );
+
+    // ---- 14. 不回應的分頁：不會卡住，改用其他分頁（v0.23，M7 審查） ----
+    const dashText = (id: string) =>
+      evaluate(cdp, driver, `document.querySelector('[data-testid="${id}"]')?.textContent ?? ''`) as Promise<string>;
+    const pressAndWait = async () => {
+      await rewind(0);
+      couponRequests = [];
+      couponReply = json([coupon('healthy')]);
+      since = (await syncState()).lastResultAt;
+      const t = Date.now();
+      await evaluate(cdp, driver, press);
+      const status = await dashText('coupon-status');
+      const r = await waitResult(since, 20_000);
+      return { status, result: r?.lastResult, ms: Date.now() - t };
+    };
+    // 停在 alert() 的分頁：Chrome 不會標成 frozen，只能靠逾時。它是作用中的分頁，會排第一個
+    const stuck = await openTab('https://www.dlsite.com/maniax/');
+    await settle(stuck);
+    const dialog = new Promise<void>((res) =>
+      cdp.on((e) => void (e.method === 'Page.javascriptDialogOpening' && e.sessionId === stuck && res())),
+    );
+    await cdp.send('Page.bringToFront', {}, stuck);
+    void evaluate(cdp, stuck, `setTimeout(() => alert('stuck'), 0); true`).catch(() => undefined);
+    await Promise.race([dialog, sleep(5_000)]);
+    const active = (await evaluate(
+      cdp,
+      driver,
+      `chrome.tabs.query({ url: 'https://www.dlsite.com/*' }).then((t) => t.filter((x) => x.active).map((x) => x.url).join())`,
+    )) as string;
+    const byAlert = await pressAndWait();
+    record(
+      '排第一個的分頁停在 alert() 時，約 3 秒後改用其他分頁；按下去馬上顯示「同步中…」（F14）',
+      active === 'https://www.dlsite.com/maniax/' &&
+        byAlert.status === '同步中…' &&
+        byAlert.result === 'ok' &&
+        byAlert.ms >= 2_500 &&
+        byAlert.ms < 10_000 &&
+        couponRequests.length === 1 &&
+        couponRequests[0]!.session === page3,
+      `作用中=${active}；${JSON.stringify(byAlert)}；請求 ${couponRequests.length} 次`,
+    );
+    await cdp.send('Page.handleJavaScriptDialog', { accept: true }, stuck);
+    // 被凍結的分頁（CDP 強制凍結）
+    await settle(stuck);
+    await cdp.send('Page.setWebLifecycleState', { state: 'frozen' }, stuck);
+    // 凍結要等一下才生效；確認它排第一個（作用中）、真的不會回應，才說得出「跳過了它」
+    const frozenFirst = await waitFor(
+      driver,
+      `chrome.tabs.query({ url: 'https://www.dlsite.com/maniax/' }).then((t) => t[0]?.frozen === true && t[0].active)`,
+    );
+    const silent = await evaluate(
+      cdp,
+      driver,
+      `chrome.tabs.query({ url: 'https://www.dlsite.com/maniax/' }).then((t) => Promise.race([chrome.tabs.sendMessage(t[0].id, { type: 'syncNow' }, { frameId: 0 }).then(() => false, () => false), new Promise((r) => setTimeout(() => r(true), 2000))]))`,
+    );
+    const byFreeze = await pressAndWait();
+    record(
+      '排第一個的分頁被凍結時，改用其他分頁（F14）',
+      frozenFirst === true &&
+        silent === true &&
+        byFreeze.result === 'ok' &&
+        byFreeze.ms < 10_000 &&
+        couponRequests.length === 1 &&
+        couponRequests[0]!.session === page3,
+      `作用中而且 tabs.frozen=${String(frozenFirst)}、2 秒沒有回應=${String(silent)}；${JSON.stringify(byFreeze)}；請求 ${couponRequests.length} 次`,
+    );
+    // 只剩凍結的分頁：說明原因，按鈕恢復
+    await closeTab(page3);
+    await rewind(0);
+    couponRequests = [];
+    await evaluate(cdp, driver, press);
+    const onlyFrozen = await waitFor(
+      driver,
+      `!!document.querySelector('[data-testid="coupon-error"]') && !document.querySelector('[data-testid="coupon-sync-now"]').disabled`,
+      15_000,
+    );
+    record(
+      '只有不回應的分頁時說明原因、按鈕恢復，不會一直停用（F14）',
+      onlyFrozen === true && couponRequests.length === 0,
+      await dashText('coupon-error'),
     );
 
     record('沒有預期外的對外請求（包含券裡夾帶的網址）', unexpected.length === 0, unexpected.slice(0, 3).join(' | ') || 'none');

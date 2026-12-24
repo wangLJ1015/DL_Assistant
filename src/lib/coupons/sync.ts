@@ -8,6 +8,7 @@ import {
   COUPON_KEY_MAX,
   couponInputSchema,
   isoSchema,
+  MAX_INVALID_FIELDS,
   type Coupon,
   type CouponInput,
   type CouponSyncState,
@@ -31,6 +32,7 @@ import {
   writeStore,
   type StorePatch,
 } from '../storage';
+import { summarizeIssues } from '../schema';
 import { evaluateCoupons } from './expiring';
 
 const MIN = 60_000;
@@ -43,6 +45,10 @@ export const SYNC_LOCK_MS = 2 * MIN;
 export const PENDING_MANUAL_MS = MIN;
 /** 「立即同步」的冷卻。 */
 export const MANUAL_COOLDOWN_MS = MIN;
+/** 「立即同步」等一個分頁回應多久；被 Chrome 凍結的分頁不會回覆，也不會報錯。 */
+export const TAB_REPLY_MS = 3_000;
+/** 「立即同步」全部加起來最多試多久。 */
+export const TAB_TOTAL_MS = 15_000;
 
 const lockSchema = z.object({ token: z.uuid(), tabId: z.number().int(), documentId: z.string().min(1), expiresAt: isoSchema }).strict();
 const pendingSchema = z.object({ tabId: z.number().int(), expiresAt: isoSchema }).strict();
@@ -105,53 +111,89 @@ export function requestCouponSync(sender: SenderLike): Promise<ShouldSyncReply> 
   });
 }
 
+type InvalidField = { path: string; code: string };
+
+/** 依「欄位＋錯誤種類」計數（§5.4）。名稱與代碼來自 content script，形狀不對的寫成 ?，不會把外部資料帶進 storage。 */
+function countInvalidFields(list: readonly InvalidField[]): NonNullable<CouponSyncState['invalidFields']> {
+  const counts = new Map<string, { path: string; code: string; count: number }>();
+  for (const f of list) {
+    const path = /^[A-Za-z0-9_.]{0,60}$/.test(f.path) ? f.path : '?';
+    const code = /^[a-z_]{1,50}$/.test(f.code) ? f.code : '?';
+    const key = `${path} ${code}`;
+    const entry = counts.get(key);
+    if (entry) entry.count++;
+    else if (counts.size < MAX_INVALID_FIELDS) counts.set(key, { path, code, count: 1 });
+  }
+  return [...counts.values()];
+}
+
 /** 產生 key（§5.3）：同一種券、同一個到期時間的依 API 順序編號。 */
-function toCoupons(inputs: readonly CouponInput[], syncedAt: string): { coupons: Map<string, Coupon>; dropped: number } {
+function toCoupons(inputs: readonly CouponInput[], syncedAt: string): { coupons: Map<string, Coupon>; dropped: InvalidField[] } {
   const seen = new Map<string, number>();
   const coupons = new Map<string, Coupon>();
-  let dropped = 0;
+  const dropped: InvalidField[] = [];
   for (const c of inputs) {
     const group = JSON.stringify([c.id, c.expiresAt]);
     const seq = seen.get(group) ?? 0;
     seen.set(group, seq + 1);
     const key = JSON.stringify([c.id, c.expiresAt, seq]);
-    if (key.length > COUPON_KEY_MAX) dropped++;
+    if (key.length > COUPON_KEY_MAX) dropped.push({ path: 'key', code: 'too_big' });
     else coupons.set(key, { ...c, key, syncedAt });
   }
   return { coupons, dropped };
 }
 
-type SyncOutcome = Pick<CouponSyncState, 'invalidCount'> & {
+type SyncOutcome = Pick<CouponSyncState, 'invalidCount' | 'invalidFields' | 'httpStatus'> & {
   lastResult: NonNullable<CouponSyncState['lastResult']>;
   /** 有值時整批取代本機的券；沒有就保留。 */
   replace?: Map<string, Coupon>;
 };
 
-/** §5.4「判斷同步結果」的表格。只有「至少一張解析成功」才取代本機的券。 */
+/** §5.4「判斷同步結果」的表格。只有「至少一張解析成功」，或讀到 [] 而本機只剩過期的券，才取代本機的券。 */
 export function judgeSyncResult(
   result: Extract<ContentMessage, { type: 'couponSyncResult' }>['result'],
-  hadCoupons: boolean,
+  local: ReadonlyMap<string, Coupon>,
   now: string,
 ): SyncOutcome {
-  if (result.status !== 'ok') return { lastResult: result.status, invalidCount: 0 };
+  if (result.status !== 'ok') {
+    const httpStatus = result.status === 'failed' ? result.httpStatus : undefined;
+    return { lastResult: result.status, invalidCount: 0, ...(httpStatus !== undefined ? { httpStatus } : {}) };
+  }
   // 不信任 content script：每張券重新驗證，key 與 syncedAt 由這裡產生
   const valid: CouponInput[] = [];
-  let invalidCount = result.invalid.length;
+  const invalid: InvalidField[] = [...result.invalid];
   for (const raw of result.coupons) {
     const r = couponInputSchema.safeParse(raw);
     if (r.success) valid.push(r.data);
-    else invalidCount++;
+    else invalid.push(summarizeIssues(r.error)[0] ?? { path: '', code: 'invalid' });
   }
   const { coupons, dropped } = toCoupons(valid, now);
-  invalidCount = Math.min(invalidCount + dropped, 10_000);
-  if (coupons.size > 0) return { lastResult: 'ok', invalidCount, replace: coupons };
-  if (invalidCount > 0) return { lastResult: 'unreadable', invalidCount };
-  return { lastResult: hadCoupons ? 'empty' : 'ok', invalidCount: 0 };
+  invalid.push(...dropped);
+  const failures = invalid.length > 0 ? { invalidFields: countInvalidFields(invalid) } : {};
+  const invalidCount = Math.min(invalid.length, 10_000);
+  if (coupons.size > 0) return { lastResult: 'ok', invalidCount, ...failures, replace: coupons };
+  if (invalidCount > 0) return { lastResult: 'unreadable', invalidCount, ...failures };
+  // 讀到 []：本機還有沒過期的券時可能是未登入，保留；只剩過期的券是正常的，清掉
+  if ([...local.values()].some((c) => c.expiresAt > now)) return { lastResult: 'empty', invalidCount: 0 };
+  return { lastResult: 'ok', invalidCount: 0, ...(local.size > 0 ? { replace: coupons } : {}) };
 }
 
-/** 已經不存在的券：從「留著不用」拿掉（§4.2）。沒有變動時回傳原本的物件。 */
-function pruneReserved(settings: Settings, coupons: ReadonlyMap<string, Coupon>): Settings {
-  const kept = settings.reservedCouponKeys.filter((k) => coupons.has(k));
+/** key 裡的到期時間（§5.3：JSON.stringify([id, expiresAt, 編號])）是不是還沒到。 */
+function isUnexpiredKey(key: string, now: string): boolean {
+  try {
+    const expiresAt = isoSchema.safeParse((JSON.parse(key) as unknown[])[1]);
+    return expiresAt.success && expiresAt.data > now;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 已經不存在的券：從「留著不用」拿掉（§4.2）。沒有變動時回傳原本的物件。
+ * `incomplete`：這次有券解析失敗，少掉的可能就是那一張，所以還沒過期的先留著（§5.4）。
+ */
+function pruneReserved(settings: Settings, coupons: ReadonlyMap<string, Coupon>, now: string, incomplete = false): Settings {
+  const kept = settings.reservedCouponKeys.filter((k) => coupons.has(k) || (incomplete && isUnexpiredKey(k, now)));
   return kept.length === settings.reservedCouponKeys.length ? settings : { ...settings, reservedCouponKeys: kept };
 }
 
@@ -189,15 +231,17 @@ export async function acceptCouponSyncResult(
     await browser.storage.session.remove(SESSION_KEYS.couponSyncLock);
     const now = nowIso();
     const [state, local] = await Promise.all([readCouponSync(), readCoupons()]);
-    const { lastResult, invalidCount, replace } = judgeSyncResult(msg.result, local.size > 0, now);
-    const couponSync: CouponSyncState = { ...state, lastResult, lastResultAt: now, invalidCount };
-    if (lastResult === 'ok') couponSync.lastSuccessAt = now;
+    const { replace, ...outcome } = judgeSyncResult(msg.result, local, now);
+    // 上次的失敗原因不留到這次
+    const { invalidFields: _fields, httpStatus: _status, ...rest } = state;
+    const couponSync: CouponSyncState = { ...rest, ...outcome, lastResultAt: now };
+    if (outcome.lastResult === 'ok') couponSync.lastSuccessAt = now;
     if (!replace) {
       await writeStore({ couponSync });
       return { reply: { ok: true } };
     }
     const [before, ruleState] = await Promise.all([readSettings(), readRuleState()]);
-    const settings = pruneReserved(before, replace);
+    const settings = pruneReserved(before, replace, now, outcome.invalidCount > 0);
     const { patch, notice } = await evaluateExpiringInQueue(replace, settings, ruleState, now);
     await writeStore({ ...patch, coupons: replace, couponSync, ...(settings !== before ? { settings } : {}) });
     return { reply: { ok: true }, notice };
@@ -219,6 +263,23 @@ export async function checkExpiringCoupons(): Promise<void> {
   if (notice) await showNotification(notice.id, notice.content);
 }
 
+/** 請一個分頁同步。沒有 content script、或 `TAB_REPLY_MS` 內沒有回應（被凍結、停在 alert()）時回傳 false。 */
+async function pingTab(tabId: number): Promise<boolean> {
+  const msg: ToContentMessage = { type: 'syncNow' };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), TAB_REPLY_MS);
+  });
+  try {
+    const reply = (await Promise.race([browser.tabs.sendMessage(tabId, msg, { frameId: 0 }), timeout])) as { ok?: boolean } | undefined;
+    return reply?.ok === true;
+  } catch {
+    return false; // exclude_matches 的頁面、擴充功能更新前就開著的分頁
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * `syncCouponsNow`（F14「立即同步」）：找一個已開啟的 DLsite 分頁，請它的 content script 同步。
  * 回覆 ok 只代表已經開始；結果寫進 couponSync，popup 從 storage 更新。
@@ -235,39 +296,38 @@ export async function syncCouponsNow(): Promise<WriteReply> {
     browser.tabs.query({ url: 'https://www.dlsite.com/*' }),
     browser.windows.getLastFocused().catch(() => undefined),
   ]);
-  const usable = tabs.filter((t) => t.id !== undefined && t.status === 'complete' && !t.discarded);
+  const usable = tabs.filter((t) => t.id !== undefined && t.status === 'complete' && !t.discarded && t.frozen !== true);
   const rank = (t: (typeof usable)[number]) => (t.active ? (t.windowId === focused?.id ? 0 : 1) : 2);
   usable.sort((a, b) => rank(a) - rank(b));
+  const deadline = Date.now() + TAB_TOTAL_MS;
   for (const tab of usable) {
+    if (Date.now() >= deadline) break;
     const pending: z.infer<typeof pendingSchema> = { tabId: tab.id!, expiresAt: after(PENDING_MANUAL_MS) };
     await writeQueue(() => browser.storage.session.set({ [SESSION_KEYS.pendingManual]: pending }));
-    try {
-      const msg: ToContentMessage = { type: 'syncNow' };
-      const reply = (await browser.tabs.sendMessage(tab.id!, msg, { frameId: 0 })) as { ok?: boolean } | undefined;
-      if (reply?.ok === true) return { ok: true };
-    } catch {
-      // 沒有 content script（exclude_matches 的頁面、擴充功能更新前就開著的分頁）：試下一個
-    }
+    if (await pingTab(tab.id!)) return { ok: true };
   }
   // 沒有送出任何請求：授權作廢、冷卻還回去，使用者開了 DLsite 頁面就能馬上再按
-  await writeQueue(async () => {
+  return writeQueue(async (): Promise<WriteReply> => {
+    // 回應太慢、但其實已經開始同步的分頁：等它的結果
+    if (await readLock()) return { ok: true };
     await browser.storage.session.remove(SESSION_KEYS.pendingManual);
     await browser.storage.local.remove(STORAGE_KEYS.lastManualSyncAt);
+    return { ok: false, reason: 'noDlsiteTab' };
   });
-  return { ok: false, reason: 'noDlsiteTab' };
 }
 
-/** `clearCoupons`：只在上次同步讀到 []、本機原本有券時接受（使用者確認券真的都用完了，§5.4）。 */
+/** `clearCoupons`：只在上次同步讀到 []、本機還有沒過期的券時接受（使用者確認券真的都用完了，§5.4）。 */
 export function clearCoupons(): Promise<WriteReply> {
   return writeQueue(async (): Promise<WriteReply> => {
     const [state, settings, ruleState] = await Promise.all([readCouponSync(), readSettings(), readRuleState()]);
     if (state.lastResult !== 'empty') return { ok: false, reason: 'notEmpty' };
     const none = new Map<string, Coupon>();
-    const { patch } = await evaluateExpiringInQueue(none, settings, ruleState, nowIso());
+    const now = nowIso();
+    const { patch } = await evaluateExpiringInQueue(none, settings, ruleState, now);
     const couponSync: CouponSyncState = { ...state, lastResult: 'ok', invalidCount: 0 };
     // 這次的 [] 確認是對的：從讀到的時間起算 6 小時
     if (state.lastResultAt) couponSync.lastSuccessAt = state.lastResultAt;
-    await writeStore({ ...patch, coupons: none, couponSync, settings: pruneReserved(settings, none) });
+    await writeStore({ ...patch, coupons: none, couponSync, settings: pruneReserved(settings, none, now) });
     return { ok: true };
   });
 }
