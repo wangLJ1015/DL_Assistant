@@ -6,7 +6,7 @@ import { isBackgroundSender, toContentMessageSchema } from '../src/content/sync-
 import { apiGet } from '../src/lib/api/endpoints';
 import { handleContentMessage } from '../src/lib/content-handlers';
 import { couponAppliesTo } from '../src/lib/coupons/eligibility';
-import { couponConditionSummary, invalidFieldsText, syncStatusView } from '../src/lib/coupons/status';
+import { couponConditionSummary, couponUsageText, invalidFieldsText, syncStatusView } from '../src/lib/coupons/status';
 import { checkExpiringCoupons, clearCoupons, setCouponReserved, syncCouponsNow } from '../src/lib/coupons/sync';
 import {
   shouldSyncReplySchema,
@@ -695,6 +695,36 @@ describe('couponExpiring (§6)', () => {
       expect(summary(null)).toContain('特價中能不能用：不明');
       expect(summary(true)).toContain('特價中的作品也能用');
       expect(summary(false)).toContain('特價中的作品不能用');
+    });
+  });
+
+  describe('coupons with a usage limit (v0.25, §10.2 i)', () => {
+    it.each<[number, number, string]>([
+      [3, 3, '次數 3／3（用完與否不明）'],
+      [0, 3, '次數 0／3（用完與否不明）'],
+      [4, 3, '次數 4／3（用完與否不明）'],
+      [1, 3, '次數 1／3'],
+    ])('%i of %i: still notifies and shows the numbers', async (count, limit, want) => {
+      await track();
+      await sync(okResult([{ ...soon, usage: { count, limit } }]));
+      const [recent] = await readRecentNotifications();
+      expect(recent!.text.split('\n')).toContain(want);
+      expect(couponConditionSummary([...(await readCoupons()).values()][0]!).split('・')).toContain(want);
+    });
+
+    it('says nothing without a limit, and joins the notes when several coupons expire', () => {
+      expect(couponUsageText({})).toBeNull();
+      const hit = (name: string, usage?: Coupon['usage']) => ({
+        coupon: { ...soon, name, key: name, syncedAt: at(0), ...(usage ? { usage } : {}) },
+        workCount: 1,
+        uncertain: false,
+        reserved: usage !== undefined,
+      });
+      expect(
+        buildCouponNotice([hit('a'), hit('b', { count: 3, limit: 3 })], false)
+          .message.split('\n')
+          .slice(1),
+      ).toEqual(['・a 12/25 11:00', '・b 12/25 11:00（你設定為留著不用，次數 3／3，用完與否不明）']);
     });
   });
 

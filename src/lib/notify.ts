@@ -1,5 +1,6 @@
 // §6.2 通知內容與點擊（background 專用）。文字的組成是純函式，單元測試直接呼叫。
 import { browser } from 'wxt/browser';
+import { couponUsageParts, couponUsageText } from './coupons/status';
 import { localMonthDayTime } from './dates';
 import { buildWorkUrl } from './ids';
 import type { Coupon, NoticeKind, PriceSnapshot, RecentNotification, WorkRule } from './models';
@@ -127,12 +128,14 @@ export function buildCouponNotice(
       `${couponValueText(coupon)}，到期 ${localMonthDayTime(coupon.expiresAt)}`,
       uncertain ? `${workCount} 件追蹤作品可能適用（特價中能不能用不明，請看使用條件）` : `${workCount} 件追蹤作品適用`,
     ];
+    const usage = couponUsageText(coupon);
+    if (usage) lines.push(usage);
     if (reserved) lines.push('你設定為留著不用');
     return { title, message: lines.join('\n'), rules };
   }
   const lines = [summary];
   for (const { coupon, uncertain, reserved } of hits.slice(0, LISTED_WORKS)) {
-    const notes = [...(reserved ? ['你設定為留著不用'] : []), ...(uncertain ? ['特價中能不能用不明'] : [])];
+    const notes = [...(reserved ? ['你設定為留著不用'] : []), ...(uncertain ? ['特價中能不能用不明'] : []), ...couponUsageParts(coupon)];
     lines.push(`・${nameOf(coupon)} ${localMonthDayTime(coupon.expiresAt)}${notes.length > 0 ? `（${notes.join('，')}）` : ''}`);
   }
   if (hits.length > LISTED_WORKS) lines.push(`…還有 ${hits.length - LISTED_WORKS} 張`);

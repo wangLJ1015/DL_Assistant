@@ -66,6 +66,8 @@ const FULL = [
     discount_type: 'price',
     discount: '400',
     limit_date: Math.floor((NOW + 3 * DAY) / 1000),
+    limited_usage_count: 3,
+    limited_usage_limit: 3,
   }),
   coupon('broken', { end_date: 'SECRET-BROKEN-DATE' }),
 ];
@@ -322,7 +324,7 @@ async function main() {
     );
     record(
       '7 天內到期、有適用追蹤作品的券會通知（§6 couponExpiring）',
-      !!recent && recent.text.includes('期限間近クーポン') && shown === true,
+      !!recent && recent.text.includes('期限間近クーポン') && recent.text.includes('次數 3／3（用完與否不明）') && shown === true,
       `${JSON.stringify(recent?.text)}；通知中心=${shown}`,
     );
 
@@ -347,6 +349,7 @@ async function main() {
         list.rows.some((r) => r.includes('<img src=x onerror=alert(1)>')) &&
         list.rows[0]!.includes('期限間近クーポン') &&
         list.rows[0]!.includes('特價中能不能用：不明') &&
+        list.rows[0]!.includes('次數 3／3（用完與否不明）') &&
         list.rows.some((r) => r.includes('特價中的作品也能用')) &&
         list.injected === 0 &&
         list.status.includes('持有 5 張券') &&

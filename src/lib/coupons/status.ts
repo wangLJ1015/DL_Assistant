@@ -42,6 +42,20 @@ export function invalidFieldsText(state: CouponSyncState): string | null {
   return state.invalidFields.map((f) => `${f.path || '整筆資料'}（${f.code}）${f.count} 張`).join('、');
 }
 
+/**
+ * 有次數上限的券：DLsite 給的數字。count 是已用還是剩餘次數還沒確認（§10.2 i），所以不判斷有沒有用完；
+ * 0 或到達上限時兩種解讀剛好相反（用完、一次都沒用過），另外註明。沒有次數上限是空陣列。
+ */
+export function couponUsageParts(c: Pick<Coupon, 'usage'>): string[] {
+  if (!c.usage) return [];
+  const { count, limit } = c.usage;
+  return [`次數 ${count}／${limit}`, ...(count === 0 || count >= limit ? ['用完與否不明'] : [])];
+}
+export function couponUsageText(c: Pick<Coupon, 'usage'>): string | null {
+  const [numbers, note] = couponUsageParts(c);
+  return numbers === undefined ? null : note === undefined ? numbers : `${numbers}（${note}）`;
+}
+
 /** 適用範圍與門檻的一行摘要。 */
 export function couponConditionSummary(c: Coupon): string {
   const parts: string[] = [];
@@ -52,6 +66,8 @@ export function couponConditionSummary(c: Coupon): string {
   if (c.minItems > 1) parts.push(`至少 ${c.minItems} 件`);
   if (c.maxItemPrice !== undefined) parts.push(`單價 ¥${c.maxItemPrice.toLocaleString('ja-JP')} 以下`);
   parts.push(c.multiUse ? '可重複使用' : '限用一次');
+  const usage = couponUsageText(c);
+  if (usage) parts.push(usage);
   if (c.appliesToDiscounted === null) parts.push('特價中能不能用：不明');
   else parts.push(c.appliesToDiscounted ? '特價中的作品也能用' : '特價中的作品不能用');
   return parts.join('・');
