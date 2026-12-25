@@ -11,9 +11,12 @@ export async function send(msg: ExtMessage): Promise<WriteReply> {
   }
 }
 
-export async function sendLookup(id: string): Promise<LookupReply> {
+/** `fresh`：快取的現價超過 10 分鐘就重查（試算頁的「重新查價」）。 */
+export async function sendLookup(id: string, fresh = false): Promise<LookupReply> {
   try {
-    const reply = (await browser.runtime.sendMessage({ type: 'lookup', id } satisfies ExtMessage)) as LookupReply | undefined;
+    const reply = (await browser.runtime.sendMessage(
+      (fresh ? { type: 'lookup', id, fresh } : { type: 'lookup', id }) satisfies ExtMessage,
+    )) as LookupReply | undefined;
     return reply ?? { ok: false, reason: 'failed' };
   } catch {
     return { ok: false, reason: 'failed' };

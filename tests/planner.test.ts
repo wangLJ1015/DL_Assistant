@@ -80,7 +80,9 @@ function oracleEligible(c: Coupon, s: PriceSnapshot, r: PlanRequest): boolean {
       ? c.eligibility.genres.filter((g) => f.customGenres.includes(g)).length > 0
       : c.eligibility.type !== 'unknown' && c.eligibility.siteIds.includes(f.siteId);
   const formatOk = c.workFormats === undefined || c.workFormats.includes(f.workType);
-  const priceOk = !(c.maxItemPrice !== undefined && s.price > c.maxItemPrice);
+  // §10.1：單價上限只套用在同人作品（BJ 商業書籍、VJ 商業遊戲不受限）
+  const doujin = !s.id.startsWith('BJ') && !s.id.startsWith('VJ');
+  const priceOk = c.maxItemPrice === undefined || !doujin || s.price <= c.maxItemPrice;
   const onSale = s.isDiscount && !s.discountEndStale && (s.discountEnd === undefined || Date.parse(s.discountEnd) > r.nowMs);
   const saleOk = !onSale || c.appliesToDiscounted === true || (c.appliesToDiscounted === null && r.treatUnknownAsUsable);
   return inRange && formatOk && priceOk && saleOk && !f.noReduction;
@@ -425,15 +427,78 @@ describe('edge cases (§12.5)', () => {
   it('more than 8 one-time coupons: the most beneficial one is never dropped', () => {
     const works = Array.from({ length: 13 }, (_, i) => work(1000, { genres: [`g${i}`] }));
     const small = Array.from({ length: 8 }, (_, i) =>
-      coupon(`S${i}`, { value: 5, multiUse: false, eligibility: genre(`g${i}`), expiresAt: inDays(1) }),
+      coupon(`S${i}`, { kind: 'price', value: 50 + i, multiUse: false, expiresAt: inDays(1) }),
     );
-    const big = coupon('BIG', { value: 50, multiUse: false, expiresAt: inDays(20) });
+    const big = coupon('BIG', { kind: 'price', value: 5000, multiUse: false, expiresAt: inDays(20) });
     const p = plan(works, [...small, big]);
     expect(usedKeys(p)).toContain('BIG');
-    expect(p.notConsidered).toHaveLength(1);
-    expect(p.notConsidered[0]).toMatch(/^S/);
+    // 留下 BIG 和 ¥51～57 的 7 張，丟掉最小的一張
+    expect(p.discount).toBe(5000 + 378);
+    expect(p.notConsidered).toEqual(['S0']);
     // 12 件不截斷
     expect(plan(works.slice(0, 12), [...small, big]).notConsidered).toEqual([]);
+  });
+
+  it('a rate coupon with many uses does not push the others out (M8 review)', () => {
+    const works = Array.from({ length: 13 }, (_, i) => work(1000, { genres: [i < 7 ? 'a' : 'b'] }));
+    const x = coupon('X', { value: 25, multiUse: false, eligibility: genre('b') });
+    const u = coupon('U', { value: 30, multiUse: true, usage: { count: 0, limit: 10 }, eligibility: genre('a') });
+    const p = plan(works, [u, x]);
+    expect(p.discount).toBe(2100 + 1500);
+    expect(p.notConsidered).toEqual([]);
+    // 九張相同的一次性券也一樣
+    const same = Array.from({ length: 9 }, (_, i) => coupon(`I${i}`, { value: 30, multiUse: false, eligibility: genre('a') }));
+    const q = plan(works, [...same, x]);
+    expect(q.discount).toBe(2100 + 1500);
+    expect(q.notConsidered).toEqual([]);
+  });
+
+  it('an amount coupon whose uses cannot run out does not take slots; a scarce one keeps its best uses', () => {
+    const works = Array.from({ length: 13 }, (_, i) => work(1000, { genres: [i < 3 ? 'a' : 'b'] }));
+    const plenty = coupon('P', { kind: 'price', value: 400, multiUse: true, usage: { count: 0, limit: 9 }, eligibility: genre('a') });
+    const seven = coupon('S', { kind: 'price', value: 300, multiUse: true, usage: { count: 0, limit: 7 }, eligibility: genre('b') });
+    const p = plan(works, [plenty, seven]);
+    expect(p.discount).toBe(3 * 400 + 7 * 300);
+    expect(p.notConsidered).toEqual([]);
+    // 9 次裡只考慮 8 次：券有用到，同時也列在 notConsidered
+    const nine = { ...seven, usage: { count: 0, limit: 9 } };
+    const q = plan(works, [nine]);
+    expect(q.discount).toBe(8 * 300);
+    expect(q.notConsidered).toEqual(['S']);
+  });
+
+  it('13 works with few one-time coupons equal the 12-work optimum plus one unrelated work', () => {
+    // 12 件不截斷；第 13 件沒有任何券適用，折扣必須一樣
+    for (let round = 0; round < 8; round++) {
+      const works = Array.from({ length: 12 }, (_, i) => work(300 + ((i * 7 + round * 5) % 11) * 170, { genres: [`g${(i + round) % 4}`] }));
+      const coupons = [
+        coupon('R', { value: 20, multiUse: true, usage: { count: 0, limit: 11 }, eligibility: genre(`g${round % 4}`) }),
+        coupon('Q', { value: 15, multiUse: false, minItems: 2, eligibility: genre('g1') }),
+        coupon('A', { kind: 'price', value: 300, multiUse: true, usage: { count: 0, limit: 5 }, minSpend: 1000, eligibility: genre('g2') }),
+        coupon('B', { kind: 'price', value: 200, multiUse: false }),
+      ];
+      const twelve = plan(works, coupons);
+      const extra = work(999, { genres: ['z'], site: 'books' });
+      const only = coupons.map((c) => (c.key === 'B' ? { ...c, eligibility: genre('g3') } : c));
+      expect(plan([...works, extra], only).discount).toBe(plan(works, only).discount);
+      expect(twelve.discount).toBeGreaterThan(0);
+    }
+  });
+
+  it('the price cap only limits doujin works (§10.1)', () => {
+    const c = coupon('CAP', { value: 15, maxItemPrice: 2749 });
+    const as = (prefix: string) => ({ ...work(8000), id: `${prefix}01234567` });
+    expect(plan([as('RJ')], [c])).toMatchObject({ discount: 0, useless: [{ key: 'CAP', why: 'noWork' }] });
+    expect(plan([as('RE')], [c]).discount).toBe(0);
+    expect(plan([as('VJ')], [c]).discount).toBe(1200);
+    expect(plan([as('BJ')], [c]).discount).toBe(1200);
+  });
+
+  it('tells "discount below ¥1" from "threshold not reached" (M8 review)', () => {
+    expect(plan([work(5)], [coupon('T')]).useless).toEqual([{ key: 'T', why: 'tooSmall' }]);
+    expect(plan([work(0)], [coupon('T')]).useless).toEqual([{ key: 'T', why: 'tooSmall' }]);
+    expect(plan([work(500)], [coupon('T', { minSpend: 501 })]).useless).toEqual([{ key: 'T', why: 'threshold' }]);
+    expect(plan([work(500)], [coupon('T', { minItems: 2 })]).useless).toEqual([{ key: 'T', why: 'threshold' }]);
   });
 
   it('identical coupons are merged only down to what can be used, and never reported as dropped', () => {
@@ -612,12 +677,12 @@ describe('15 works (same data and amounts as verify-m8)', () => {
     coupon(`R${i}`, { value: 10 + i * 4, eligibility: genre(i < 4 ? `g${i}` : `h${i - 4}`), expiresAt: inDays(26) }),
   );
   const oneTime = Array.from({ length: 8 }, (_, i) =>
-    coupon(`L${i}`, { multiUse: false, kind: i % 2 ? 'price' : 'rate', value: i % 2 ? 300 + i : 20 + i, expiresAt: inDays(16 + i) }),
+    coupon(`L${i}`, { multiUse: false, kind: 'price', value: 300 + i * 40, expiresAt: inDays(16 + i) }),
   );
   it.each([
     [0, 5292],
-    [4, 5927],
-    [8, 6308],
+    [4, 6052],
+    [8, 6982],
   ])('%i one-time coupons save ¥%i', (k, off) => {
     expect(plan(works, [...reusable, ...oneTime.slice(0, k)]).discount).toBe(off);
   });
@@ -630,8 +695,17 @@ describe('where to compute (§12.2 step 6)', () => {
     expect(needsWorker(req(many(13), []))).toBe(true);
   });
   it('12 works with very many one-time coupons also go to the worker', () => {
-    const once = Array.from({ length: 30 }, (_, i) => coupon(`o${i}`, { multiUse: false, value: i + 1 }));
+    const once = Array.from({ length: 30 }, (_, i) => coupon(`o${i}`, { kind: 'price', multiUse: false, value: i + 1 }));
     expect(needsWorker(req(many(12), once))).toBe(true);
     expect(needsWorker(req(many(8), once))).toBe(false);
+    // 折扣率券不必一次一次展開
+    expect(
+      needsWorker(
+        req(
+          many(12),
+          once.map((c) => ({ ...c, kind: 'rate' as const })),
+        ),
+      ),
+    ).toBe(false);
   });
 });

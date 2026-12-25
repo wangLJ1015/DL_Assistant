@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { lookupErrorText } from '../../content/badge-text';
 import { readAllHistory, readAllPriceLogs } from '../../lib/db';
+import { isoToMs } from '../../lib/dates';
 import { sendLookup } from '../../lib/ext-client';
 import { isDlwatcherActive, shouldSuggestWait, summarizeLowest, type LowestSummary } from '../../lib/history';
 import type { LookupReply } from '../../lib/messages';
@@ -95,27 +96,46 @@ export function toWorkView(id: string, data: PlannerData, lookup: LookupReply | 
   };
 }
 
-export type LookupState = 'loading' | LookupReply;
+export interface LookupState {
+  loading: boolean;
+  /** 最近一次查到的結果；之後重查失敗也留著，價格才不會消失。 */
+  found: Extract<LookupReply, { ok: true }> | undefined;
+  /** 最近一次查詢失敗的原因與時間；查到就清掉。 */
+  failure: { reason: Extract<LookupReply, { ok: false }>['reason']; at: number } | undefined;
+}
+const NO_LOOKUP: LookupState = { loading: false, found: undefined, failure: undefined };
 
 /** 沒有價格的作品用 lookup 查（§3.5：不加入追蹤）。一次查一件：DLsite 的請求本來就要排隊。 */
 export function useLookups(): {
   lookups: ReadonlyMap<string, LookupState>;
-  look: (ids: readonly string[]) => void;
-  errorOf: (id: string) => string | undefined;
+  /** fresh：重新查價（快取的現價超過 10 分鐘就重查）。 */
+  look: (ids: readonly string[], fresh?: boolean) => void;
+  /** snapshot 是目前顯示的價格：比那次失敗還新時，錯誤已經過時，不顯示。 */
+  errorOf: (id: string, snapshot: PriceSnapshot | undefined) => string | undefined;
 } {
   const [lookups, setLookups] = useState<ReadonlyMap<string, LookupState>>(new Map());
   const chain = useRef<Promise<void>>(Promise.resolve());
-  const look = useCallback((ids: readonly string[]) => {
-    const set = (id: string, v: LookupState) => setLookups((m) => new Map(m).set(id, v));
+  const look = useCallback((ids: readonly string[], fresh = false) => {
+    const set = (id: string, change: (s: LookupState) => LookupState) =>
+      setLookups((m) => new Map(m).set(id, change(m.get(id) ?? NO_LOOKUP)));
     for (const id of ids) {
-      set(id, 'loading');
-      chain.current = chain.current.then(async () => set(id, await sendLookup(id)));
+      set(id, (s) => ({ ...s, loading: true }));
+      chain.current = chain.current.then(async () => {
+        const r = await sendLookup(id, fresh);
+        set(id, (s) => {
+          if (r.ok) return { loading: false, found: r, failure: undefined };
+          // 查不到（下架）時舊價格不能再用；其他失敗（太頻繁、連不上）留著上一次的價格
+          return { loading: false, found: r.reason === 'notFound' ? undefined : s.found, failure: { reason: r.reason, at: Date.now() } };
+        });
+      });
     }
   }, []);
   const errorOf = useCallback(
-    (id: string) => {
+    (id: string, snapshot: PriceSnapshot | undefined) => {
       const s = lookups.get(id);
-      return s === undefined || s === 'loading' || s.ok ? undefined : lookupErrorText(s.reason);
+      if (!s?.failure || s.loading) return undefined;
+      if (snapshot && isoToMs(snapshot.checkedAt) >= s.failure.at) return undefined;
+      return lookupErrorText(s.failure.reason);
     },
     [lookups],
   );

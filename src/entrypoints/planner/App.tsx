@@ -12,11 +12,13 @@ import { isWorkId } from '../../lib/ids';
 import type { ExtMessage } from '../../lib/messages';
 import type { Coupon, PriceSnapshot, Settings } from '../../lib/models';
 import { extPageUrl, openTab } from '../../lib/nav';
+import { isOverCapNonDoujin } from '../../lib/coupons/eligibility';
 import { couponValueText } from '../../lib/notify';
 import type { ExcludedReason } from '../../lib/planner/candidates';
-import { MAX_LIMITED, MAX_PLAN_WORKS, type PlanOrder } from '../../lib/planner/optimize';
+import { MAX_LIMITED, MAX_PLAN_WORKS, type PlanOrder, type PlanResult } from '../../lib/planner/optimize';
 import { isOnSale } from '../../lib/rules';
-import { usePlan, type PlanState, type PlanView } from './usePlan';
+import { RECHECK_COOLDOWN_MS } from '../../lib/storage';
+import { useClock, usePlan, type PlanState, type PlanView } from './usePlan';
 import { toWorkView, useLookups, usePlannerData, type PlannerData, type WorkView } from './usePlannerData';
 
 const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
@@ -58,13 +60,14 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
   const [selected, setSelected] = useState<readonly string[]>([]);
   const [manual, setManual] = useState<readonly string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  /** 按「重新查價」之後的說明；選的作品改變就清掉。 */
+  const [notice, setNotice] = useState<string | null>(null);
   const { lookups, look, errorOf } = useLookups();
   const { settings } = data;
 
-  const viewOf = (id: string) => {
-    const l = lookups.get(id);
-    return toWorkView(id, data, l === 'loading' ? undefined : l);
-  };
+  const nowMs = useClock();
+  const loading = (id: string) => lookups.get(id)?.loading === true;
+  const viewOf = (id: string) => toWorkView(id, data, lookups.get(id)?.found);
   const views = selected.map(viewOf);
   const works = views.flatMap((v) => (v.snapshot?.available ? [v.snapshot] : []));
 
@@ -77,15 +80,17 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
   });
 
   const add = (ids: readonly string[]) => {
+    setNotice(null);
     const fresh = [...new Set(ids)].filter((id) => !selected.includes(id));
     const taken = fresh.slice(0, Math.max(0, MAX_PLAN_WORKS - selected.length));
     setError(taken.length < fresh.length ? `一次最多試算 ${MAX_PLAN_WORKS} 件，有 ${fresh.length - taken.length} 件沒有加入` : null);
     setSelected([...selected, ...taken]);
-    const missing = taken.filter((id) => !viewOf(id).snapshot && lookups.get(id) !== 'loading');
+    const missing = taken.filter((id) => !viewOf(id).snapshot && !loading(id));
     if (missing.length > 0) look(missing);
   };
   const remove = (id: string) => {
     setError(null);
+    setNotice(null);
     setSelected(selected.filter((x) => x !== id));
   };
   const run = async (msg: ExtMessage) => {
@@ -94,10 +99,22 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
     if (!r.ok) setError(reasonText(r.reason) ?? null);
   };
   const refreshPrices = () => {
+    setNotice(null);
     const tracked = views.filter((v) => v.tracked && !v.paused).map((v) => v.id);
     if (tracked.length > 0) void run({ type: 'recheck', ids: tracked });
-    const others = views.filter((v) => !v.tracked && lookups.get(v.id) !== 'loading').map((v) => v.id);
-    if (others.length > 0) look(others);
+    const others = views.filter((v) => !v.tracked && !loading(v.id)).map((v) => v.id);
+    if (others.length > 0) look(others, true);
+    // 暫停追蹤的不查價（§4.1）：說清楚，不要按了沒有反應
+    const paused = views.filter((v) => v.paused).length;
+    const recent = views.filter(
+      (v) =>
+        !v.tracked && v.snapshot && !saleEnded(v.snapshot, Date.now()) && Date.now() - isoToMs(v.snapshot.checkedAt) < RECHECK_COOLDOWN_MS,
+    ).length;
+    const notes = [
+      ...(paused > 0 ? [`有 ${paused} 件暫停追蹤中，不會重新查價。要更新價格，請先在儀表板恢復追蹤。`] : []),
+      ...(recent > 0 ? [`有 ${recent} 件 10 分鐘內查過，沿用剛才的價格。`] : []),
+    ];
+    if (notes.length > 0) setNotice(notes.join(''));
   };
 
   return (
@@ -109,7 +126,7 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
         </button>
       </div>
 
-      <ExpiringCoupons coupons={coupons} reservedKeys={settings.reservedCouponKeys} nowMs={plan.nowMs} />
+      <ExpiringCoupons coupons={coupons} reservedKeys={settings.reservedCouponKeys} nowMs={nowMs} />
 
       {error && (
         <p role="alert" className="mt-2 rounded bg-amber-100 px-3 py-2 text-amber-900" data-testid="planner-error">
@@ -132,23 +149,28 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
 
       <SelectedWorks
         views={views}
-        nowMs={plan.nowMs}
-        loading={(id) => lookups.get(id) === 'loading'}
+        nowMs={nowMs}
+        notice={notice}
+        loading={loading}
         errorOf={errorOf}
         onRemove={remove}
-        onClear={() => setSelected([])}
+        onClear={() => {
+          setNotice(null);
+          setSelected([]);
+        }}
         onRefresh={refreshPrices}
       />
 
       {works.length > 0 && (
         <Result
           plan={plan}
-          waiting={views.filter((v) => !v.snapshot && lookups.get(v.id) === 'loading').length}
+          waiting={views.filter((v) => !v.snapshot && loading(v.id)).length}
           left={views.length - works.length}
           viewOf={viewOf}
           coupons={coupons}
           settings={settings}
           lastSuccessAt={sync.lastSuccessAt}
+          nowMs={nowMs}
         />
       )}
 
@@ -336,15 +358,16 @@ function Picker({ data, selected, manual, titleOf, onAdd, onRemove, onManual }: 
 interface SelectedProps {
   views: WorkView[];
   nowMs: number;
+  notice: string | null;
   loading: (id: string) => boolean;
-  errorOf: (id: string) => string | undefined;
+  errorOf: (id: string, snapshot: PriceSnapshot | undefined) => string | undefined;
   onRemove: (id: string) => void;
   onClear: () => void;
   onRefresh: () => void;
 }
 
 /** 選好的作品：現價和史低並列（§12.4）。 */
-function SelectedWorks({ views, nowMs, loading, errorOf, onRemove, onClear, onRefresh }: SelectedProps) {
+function SelectedWorks({ views, nowMs, notice, loading, errorOf, onRemove, onClear, onRefresh }: SelectedProps) {
   if (views.length === 0) return <p className="mt-3 text-gray-500">選好作品後，會自動算出最便宜的分單與用券方式。</p>;
   return (
     <section className="mt-4" aria-label="要試算的作品" data-testid="selected-works">
@@ -365,6 +388,7 @@ function SelectedWorks({ views, nowMs, loading, errorOf, onRemove, onClear, onRe
           </button>
         </span>
       </div>
+      {notice && <Notice testId="refresh-notice">{notice}</Notice>}
       <ul className="divide-y divide-gray-100 rounded border border-gray-200">
         {views.map((v) => (
           <li key={v.id} className="flex gap-3 p-2" data-work-id={v.id}>
@@ -373,7 +397,7 @@ function SelectedWorks({ views, nowMs, loading, errorOf, onRemove, onClear, onRe
               <WorkLink site={v.site} id={v.id} className="line-clamp-1 text-blue-700 hover:underline">
                 {v.title}
               </WorkLink>
-              <PriceLine view={v} nowMs={nowMs} loading={loading(v.id)} error={errorOf(v.id)} />
+              <PriceLine view={v} nowMs={nowMs} loading={loading(v.id)} error={errorOf(v.id, v.snapshot)} />
               {v.suggestWait && (
                 <p className="mt-0.5 text-xs text-amber-800" data-testid="wait-suggest">
                   建議等特價：現價比史低高，而且這件作品一年有很多天在打折。
@@ -433,14 +457,19 @@ function PriceLine({ view, nowMs, loading, error }: { view: WorkView; nowMs: num
         {dlwatcher?.divergent && '，DLWatcher 資料與自己的紀錄差異很大'}
       </span>
       {loading && <span className="ml-3">查價中…</span>}
-      {error && !loading && <span className="ml-3 text-red-600">{error}</span>}
+      {error && !loading && (
+        <span className="ml-3 text-red-600" data-testid="price-error">
+          {error}
+        </span>
+      )}
       {saleEnded(s, nowMs) ? (
         <span className="ml-3 text-amber-800" data-testid="sale-ended">
-          特價已截止，這個價格可能不對，請重新查價
+          特價已截止，這個價格可能不對，{view.paused ? '暫停追蹤中不會查價，請先恢復追蹤' : '請重新查價'}
         </span>
-      ) : (
-        stale && <span className="ml-3 text-amber-800">{dateTime(s.checkedAt)} 查的價格</span>
-      )}
+      ) : null}
+      <span className={`ml-3 ${stale ? 'text-amber-800' : 'text-gray-400'}`} data-testid="checked-at">
+        {dateTime(s.checkedAt)} 查的價格{view.paused && '（暫停追蹤中，不會更新）'}
+      </span>
     </p>
   );
 }
@@ -454,10 +483,11 @@ interface ResultProps {
   coupons: Coupon[];
   settings: Settings;
   lastSuccessAt: string | undefined;
+  nowMs: number;
 }
 
-function Result({ plan, waiting, left, viewOf, coupons, settings, lastSuccessAt }: ResultProps) {
-  const { view, computing, failed, nowMs } = plan;
+function Result({ plan, waiting, left, viewOf, coupons, settings, lastSuccessAt, nowMs }: ResultProps) {
+  const { view, computing, failed } = plan;
   if (failed) return <Notice>試算失敗，請重新整理這個頁面再試。</Notice>;
   if (!view || view.request.works.length === 0) return <p className="mt-4 text-gray-500">計算中…</p>;
   const syncStale = lastSuccessAt === undefined || nowMs - isoToMs(lastSuccessAt) > SYNC_STALE_MS;
@@ -480,11 +510,12 @@ function Result({ plan, waiting, left, viewOf, coupons, settings, lastSuccessAt 
       <div className={computing ? 'opacity-50' : ''}>
         <Comparison view={view} coupons={coupons} />
         <Orders view={view} viewOf={viewOf} coupons={coupons} />
-        <Warnings view={view} viewOf={viewOf} unknownDiscounted={plan.unknownDiscounted} settings={settings} />
+        <Warnings view={view} viewOf={viewOf} coupons={coupons} unknownDiscounted={plan.unknownDiscounted} settings={settings} />
       </div>
       <p className="mt-2 text-xs text-gray-500">
-        依目前規則設定計算，結帳前請以 DLsite 購物車顯示的金額為準。一筆結帳只能用一張券，請照上面的分單分次結帳。結帳失敗時，券大約 30
-        分鐘到 3 小時後會自動退回。
+        依目前規則設定計算，結帳前請以 DLsite
+        購物車顯示的金額為準。一筆結帳只能用一張券，請照上面的分單分次結帳。用掉券之後想再試算，請先按「立即同步」，否則用掉的券可能還會被列入。結帳失敗時，券大約
+        30 分鐘到 3 小時後會自動退回。
       </p>
     </section>
   );
@@ -604,11 +635,13 @@ function OrderCard({ order: o, no, coupon, titleOf, priceOf, usePoints }: OrderC
 function Warnings({
   view,
   viewOf,
+  coupons,
   unknownDiscounted,
   settings,
 }: {
   view: PlanView;
   viewOf: (id: string) => WorkView;
+  coupons: Coupon[];
   unknownDiscounted: Coupon[];
   settings: Settings;
 }) {
@@ -617,9 +650,19 @@ function Warnings({
   const bundles = request.works.filter((s) => s.bulkbuyKey !== undefined);
   const titles = (list: PriceSnapshot[]) => list.map((s) => viewOf(s.id).title).join('、');
   const names = unknownDiscounted.map((c) => c.name).join('、');
+  // §10.2 p：單價超過上限的非同人作品照樣算折扣，還沒有和 DLsite 比對過
+  const overCap = result.orders.flatMap((o) => {
+    const c = coupons.find((x) => x.key === o.couponKey);
+    return c ? request.works.filter((s) => o.discountedIds.includes(s.id) && isOverCapNonDoujin(c, s)) : [];
+  });
   return (
     <>
-      {ended.length > 0 && <Notice testId="warn-ended">有 {ended.length} 件作品的特價已經截止，金額可能不對，請先重新查價。</Notice>}
+      {ended.length > 0 && <Notice testId="warn-ended">有 {ended.length} 件作品的特價已經截止，金額可能不對，請先更新價格。</Notice>}
+      {overCap.length > 0 && (
+        <Notice testId="warn-cap">
+          這幾件超過券的單價上限，但不是同人作品，試算當成不受上限限制，結帳前請確認折扣有沒有算進去：{titles(overCap)}
+        </Notice>
+      )}
       {unknownDiscounted.length > 0 && (
         <Notice testId="warn-unknown">
           {settings.treatUnknownDiscountedAsUsable
@@ -628,7 +671,9 @@ function Warnings({
         </Notice>
       )}
       {result.notConsidered.length > 0 && (
-        <Notice testId="warn-truncated">一次性券較多，只考慮效益最大的 {MAX_LIMITED} 張；沒有考慮的券在下面的清單裡有標示。</Notice>
+        <Notice testId="warn-truncated">
+          定額的一次性券較多，只考慮其中 {MAX_LIMITED} 次，可能不是最便宜的買法；沒有全部考慮的券在下面的清單裡有標示。
+        </Notice>
       )}
       {bundles.length > 0 && (
         <Notice tone="info" testId="warn-bundle">
@@ -676,6 +721,12 @@ const EXCLUDED_TEXT: Record<ExcludedReason, string> = {
   usedUp: '依推測已經用完，未列入',
 };
 
+const USELESS_TEXT: Record<PlanResult['useless'][number]['why'], string> = {
+  noWork: '選的作品都不適用',
+  threshold: '選的作品沒有達到使用門檻',
+  tooSmall: '選的作品折扣不到 ¥1',
+};
+
 interface CouponsProps extends CouponData {
   plan: PlanState;
   hasWorks: boolean;
@@ -697,10 +748,12 @@ function Coupons({ coupons, sync, plan, hasWorks, reservedKeys, onReserve }: Cou
       };
     if (!result) return null;
     const used = result.orders.flatMap((o, i) => (o.couponKey === c.key ? [i + 1] : []));
-    if (used.length > 0) return { text: `用在第 ${used.join('、')} 筆`, tone: 'font-bold text-green-800' };
-    if (result.notConsidered.includes(c.key)) return { text: '一次性券較多，沒有考慮這張', tone: 'text-amber-800' };
+    const dropped = result.notConsidered.includes(c.key);
+    if (used.length > 0)
+      return { text: `用在第 ${used.join('、')} 筆${dropped ? '（券較多，沒有考慮全部次數）' : ''}`, tone: 'font-bold text-green-800' };
+    if (dropped) return { text: '一次性券較多，沒有考慮（或沒有考慮全部次數）', tone: 'text-amber-800' };
     const useless = result.useless.find((u) => u.key === c.key);
-    if (useless) return { text: useless.why === 'noWork' ? '選的作品都不適用' : '選的作品沒有達到使用門檻', tone: 'text-gray-500' };
+    if (useless) return { text: USELESS_TEXT[useless.why], tone: 'text-gray-500' };
     return { text: '這次不用比較划算，或省一樣多', tone: 'text-gray-500' };
   };
   return (

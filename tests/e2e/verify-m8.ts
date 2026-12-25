@@ -112,6 +112,8 @@ async function main() {
   const cdp = new Cdp(child.stdio[3] as Writable, child.stdio[4] as Readable);
   const disarm = watchdog('verify-m8', 3 * 60_000, () => [child]);
   const apiRequests: string[] = [];
+  /** true：商品 API 連不上。 */
+  let apiDown = false;
   const otherRequests: string[] = [];
   const pageErrors: string[] = [];
 
@@ -137,6 +139,7 @@ async function main() {
       if (u.host === 'www.dlsite.com' && u.pathname === '/maniax/product/info/ajax') {
         const ids = (u.searchParams.get('product_id') ?? '').split(',');
         apiRequests.push(`dlsite ${ids.join()}`);
+        if (apiDown) return reply('Fetch.failRequest', { errorReason: 'ConnectionFailed' });
         const body = JSON.stringify(Object.fromEntries(ids.map((id) => [id, PRODUCT.RJ01014447])));
         return fulfill('application/json', Buffer.from(body).toString('base64'));
       }
@@ -410,13 +413,13 @@ async function main() {
       await text(many, '[data-testid="picked-count"]'),
     );
 
-    // ---- 7. k′ > 8 的反例：13 件（在 worker 裡算），8 張 5%＋1 張 50% 一次性券 ----
+    // ---- 7. k′ > 8 的反例：13 件（在 worker 裡算），8 張 ¥50～57＋1 張 ¥5,000 一次性券 ----
     const once = { multiUse: false };
     const counter = await scenario(
-      Array.from({ length: 13 }, (_, i) => ({ id: workId(50 + i), price: 1000, genres: [`g${i}`] })),
+      Array.from({ length: 13 }, (_, i) => ({ id: workId(50 + i), price: 1000 })),
       [
-        ...Array.from({ length: 8 }, (_, i) => coupon(`S${i}`, { ...once, value: 5, eligibility: genre(`g${i}`), expiresAt: at(DAY) })),
-        coupon('BIG', { ...once, value: 50, expiresAt: at(20 * DAY) }),
+        ...Array.from({ length: 8 }, (_, i) => coupon(`S${i}`, { ...once, kind: 'price', value: 50 + i, expiresAt: at(DAY) })),
+        coupon('BIG', { ...once, kind: 'price', value: 5000, expiresAt: at(20 * DAY) }),
       ],
     );
     await click(counter, '[data-testid="add-cart"]');
@@ -428,11 +431,11 @@ async function main() {
         counter,
         `[...document.querySelectorAll('[data-testid="coupon-plan-status"]')].map((e) => e.textContent)`,
       )) as string[]
-    ).filter((t) => t === '一次性券較多，沒有考慮這張').length;
+    ).filter((t) => t.startsWith('一次性券較多，沒有考慮')).length;
     record(
-      '一次性券超過 8 張：選到效益最大的 50% 券，標示有 1 張沒有考慮（§9 M8、§12.2）',
-      big.paid[2] === '¥6,500' &&
-        big.orders[0]?.coupon === 'BIG' &&
+      '一次性券超過 8 張：選到效益最大的 ¥5,000 券，標示有 1 張沒有考慮（§9 M8、§12.2）',
+      big.paid[2] === '¥7,622' &&
+        big.orders.some((o) => o.coupon === 'BIG') &&
         dropped === 1 &&
         (await has(counter, '[data-testid="warn-truncated"]')),
       `${big.paid[2]}，沒有考慮 ${dropped} 張`,
@@ -448,12 +451,12 @@ async function main() {
       coupon(`R${i}`, { value: 10 + i * 4, eligibility: genre(i < 4 ? `g${i}` : `h${i - 4}`), expiresAt: at(26 * DAY) }),
     );
     const oneTime = Array.from({ length: 8 }, (_, i) =>
-      coupon(`L${i}`, { ...once, kind: i % 2 ? 'price' : 'rate', value: i % 2 ? 300 + i : 20 + i, expiresAt: at((16 + i) * DAY) }),
+      coupon(`L${i}`, { ...once, kind: 'price', value: 300 + i * 40, expiresAt: at((16 + i) * DAY) }),
     );
     for (const [k, off] of [
       [0, 5292],
-      [4, 5927],
-      [8, 6308],
+      [4, 6052],
+      [8, 6982],
     ] as const) {
       const big15 = await scenario(works15, [...reusable, ...oneTime.slice(0, k)]);
       // 前 14 件先選好，最後一件用點的：量「點下去 → 結果出來」，同時每 5 毫秒記一次主執行緒有沒有被卡住
@@ -495,10 +498,130 @@ async function main() {
       if (k === 8) await shoot(big15, 'fifteen');
     }
 
+    const manualRequests = apiRequests.splice(0);
+
+    // ---- 9. 單價上限只限同人作品（§10.1）：VJ 照樣折扣並提醒，RJ 不適用 ----
+    const cap = await scenario(
+      [
+        { id: 'VJ01234567', price: 8000 },
+        { id: workId(90), price: 3000 },
+      ],
+      [coupon('CAP', { value: 15, maxItemPrice: 2749 })],
+    );
+    await click(cap, '[data-testid="add-cart"]');
+    await until(cap, DONE, 'price cap plan');
+    const capWarn = await text(cap, '[data-testid="warn-cap"]');
     record(
-      '沒有對外請求：只有那一件沒追蹤的作品查了商品 API 與 DLWatcher（假回應）',
-      otherRequests.length === 0 && apiRequests.every((r) => r.endsWith(` ${EXTRA}`)) && apiRequests.length === 2,
-      `${apiRequests.join(' | ')}；其他 ${otherRequests.length}`,
+      '單價上限只限同人作品：¥8,000 的 VJ 折 ¥1,200 並提醒確認，¥3,000 的 RJ 不折（§10.1、§10.2 p）',
+      (await outcome(cap)).paid[2] === '¥9,800' && capWarn.includes('試算作品 67') && !capWarn.includes('試算作品 90'),
+      `${(await outcome(cap)).paid.join('／')}，${capWarn}`,
+    );
+
+    // ---- 10. 頁面開著時同步滿 24 小時、券進入 7 天內到期 ----
+    const turnAt = Date.now() + 5000;
+    const aging = await scenario(
+      [{ id: workId(91), price: 1000 }],
+      [coupon('W', { expiresAt: new Date(turnAt + 7 * DAY).toISOString() })],
+      at(0),
+      new Date(turnAt - DAY).toISOString(),
+    );
+    const early = (await has(aging, '[data-testid="planner-expiring"]')) || Date.now() >= turnAt;
+    await sleep(Math.max(0, turnAt - Date.now()) + 500);
+    await click(aging, '[data-testid="add-cart"]');
+    await until(aging, DONE, 'aging page');
+    record(
+      '頁面開著時同步滿 24 小時、券剩 7 天：不用重新整理就會提醒（§12.1、§12.4）',
+      !early && (await has(aging, '[data-testid="sync-stale"]')) && (await has(aging, '[data-testid="planner-expiring"]')),
+    );
+
+    // ---- 11. 重新查價：追蹤中的重查，暫停的不查並說明 ----
+    const refresh = await scenario(
+      [
+        { id: workId(92), price: 1000 },
+        { id: workId(93), price: 500 },
+      ],
+      [],
+    );
+    await evaluate(
+      cdp,
+      driver,
+      `chrome.storage.local.get('items').then(({ items }) => chrome.storage.local.set({ items: items.map((i) => (i.id === '${workId(93)}' ? { ...i, paused: true } : i)) })).then(() => true)`,
+    );
+    await click(refresh, '[data-testid="add-cart"]');
+    await until(refresh, DONE, 'before refresh');
+    await click(refresh, '[data-testid="refresh-prices"]');
+    const updated = await until(refresh, `${paidBest} === '¥1,886'`, 'tracked work refreshed');
+    const refreshNote = await text(refresh, '[data-testid="refresh-notice"]');
+    record(
+      '重新查價：追蹤中的重查，暫停的不送請求並說明原因（§2 F15）',
+      updated && refreshNote.includes('有 1 件暫停追蹤中') && !apiRequests.some((r) => r.includes(workId(93))),
+      `${refreshNote} 請求=${apiRequests.join(' | ')}`,
+    );
+
+    // ---- 12. 重新查價：沒有追蹤的作品，10 分鐘內沿用並說明，之後真的重查；失敗時留著原本的價格 ----
+    const other = await scenario([], []);
+    await typeId(other, EXTRA);
+    await until(other, `${paidBest} === '¥1,386'`, 'untracked work');
+    Object.assign(PRODUCT.RJ01014447 as object, { price: 1980 });
+    const productRequests = () => apiRequests.filter((r) => r === `dlsite ${EXTRA}`).length;
+    const requestsBefore = productRequests();
+    // 第 3 步查的還在快取裡：把查價時間改成現在
+    const ageCache = (ms: number) =>
+      evaluate(
+        cdp,
+        driver,
+        `chrome.storage.session.get('lookupCache').then(({ lookupCache }) => chrome.storage.session.set({ lookupCache: lookupCache.map((e) => ({ ...e, fetchedAt: '${new Date(Date.now() - ms).toISOString()}' })) })).then(() => true)`,
+      );
+    await ageCache(0);
+    await click(other, '[data-testid="refresh-prices"]');
+    const reused = await until(
+      other,
+      `document.querySelector('[data-testid="refresh-notice"]')?.textContent.includes('10 分鐘內查過')`,
+      'notice',
+    );
+    await until(other, `!document.querySelector('[data-testid="refresh-prices"]').disabled`, 'first refresh done');
+    const noRequest = productRequests() === requestsBefore;
+    await ageCache(11 * 60_000);
+    await click(other, '[data-testid="refresh-prices"]');
+    const requeried = await until(other, `${paidBest} === '¥1,980'`, 'untracked work asked again');
+    record(
+      '重新查價：沒有追蹤的作品 10 分鐘內沿用並說明，超過就真的重查（§3.5）',
+      reused && noRequest && requeried && productRequests() === requestsBefore + 1,
+      await text(other, `${row} [data-testid="work-price"]`),
+    );
+    await ageCache(11 * 60_000);
+    apiDown = true;
+    await click(other, '[data-testid="refresh-prices"]');
+    const failedText = await until(
+      other,
+      `document.querySelector('${row} [data-testid="price-error"]')?.textContent.includes('請稍後再試')`,
+      'refresh failure shown',
+    );
+    record('重新查價失敗：說明原因，原本的價格照樣計算', failedText && (await outcome(other)).paid[2] === '¥1,980');
+
+    // ---- 13. 查詢失敗之後價格才寫進來：不再顯示舊的錯誤 ----
+    const late = await scenario([{ id: workId(94), price: 1000 }], []);
+    await evaluate(cdp, driver, 'chrome.storage.local.set({ snapshots: [] }).then(() => true)');
+    await until(late, `!document.querySelector('[data-pick="${workId(94)}"]').closest('li').textContent.includes('¥')`, 'no snapshot');
+    await click(late, '[data-testid="add-cart"]');
+    const failedFirst = await until(
+      late,
+      `document.querySelector('[data-testid="work-price"]')?.textContent.includes('沒有算進去')`,
+      'lookup failed',
+    );
+    await store({ snapshots: [{ ...snapshotOf({ id: workId(94), price: 1000 }), checkedAt: new Date().toISOString() }] });
+    const priced = await until(late, `${paidBest} === '¥1,000'`, 'snapshot arrived');
+    record(
+      '查詢失敗之後才查到價格：算進去，不再顯示舊的錯誤',
+      failedFirst && priced && !(await has(late, '[data-testid="price-error"]')),
+      await text(late, '[data-testid="work-price"]'),
+    );
+    const refreshRequests = apiRequests;
+
+    record(
+      '沒有對外請求：試算本身只有那一件沒追蹤的作品查了商品 API 與 DLWatcher（假回應）',
+      otherRequests.length === 0 && manualRequests.every((r) => r.endsWith(` ${EXTRA}`)) && manualRequests.length === 2,
+      `${manualRequests.join(' | ')}；重新查價另外 ${refreshRequests.join(' | ')}；其他 ${otherRequests.length}`,
     );
     record('試算頁沒有拋出例外或 console.error（含 CSP 違規）', pageErrors.length === 0, pageErrors[0]?.slice(0, 200) ?? 'none');
   } finally {

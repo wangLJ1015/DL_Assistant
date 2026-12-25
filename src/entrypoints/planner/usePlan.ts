@@ -28,7 +28,26 @@ export interface PlanState {
   excluded: ExcludedCoupon[];
   /** 沒寫能不能用在特價中的作品、而且影響到這次選的作品的券。 */
   unknownDiscounted: Coupon[];
-  nowMs: number;
+}
+
+/** 顯示用的「現在」：每分鐘更新一次，切回這個分頁、按鍵或點擊時也更新；和試算用的時間分開，才不會一直重算。 */
+export function useClock(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    // 不到 1 秒就不更新
+    const tick = () => setNow((prev) => (Math.abs(Date.now() - prev) < 1000 ? prev : Date.now()));
+    const timer = setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    document.addEventListener('click', tick, true);
+    document.addEventListener('keydown', tick, true);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+      document.removeEventListener('click', tick, true);
+      document.removeEventListener('keydown', tick, true);
+    };
+  }, []);
+  return now;
 }
 
 export function usePlan(input: PlanInput): PlanState {
@@ -62,7 +81,7 @@ export function usePlan(input: PlanInput): PlanState {
     };
   }, [request, key]);
 
-  // 頁面開著的時候券到期、特價截止：到那個時間重算
+  // 頁面開著的時候券到期、特價截止、有次數的券少一天：到那個時間重算
   useEffect(() => {
     const next = nextChangeAt(coupons, works, nowMs);
     if (next === undefined) return;
@@ -79,5 +98,5 @@ export function usePlan(input: PlanInput): PlanState {
   }, [contentKey, nowMs]);
 
   const current = done?.key === key;
-  return { view: done?.view ?? null, computing: !current, failed: current && done.view === null, excluded, unknownDiscounted, nowMs };
+  return { view: done?.view ?? null, computing: !current, failed: current && done.view === null, excluded, unknownDiscounted };
 }

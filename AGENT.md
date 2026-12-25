@@ -15,7 +15,7 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | M5 儀表板（表格、走勢圖、等待建議、最近的通知、`dashboard.html?n=` 篩選、列內管理） | ✅ 完成，依審查修正（v0.18），PR #3 已合併；走勢圖用 Chart.js |
 | M6 作品頁徽章與臨時查詢（徽章、「查史低」、popup 查詢、右鍵選單與 `lookup.html`） | ✅ 完成，依審查修正（v0.20），PR #4 已合併 |
 | M7 優惠券同步（content script 呼叫優惠券 API、同步鎖、立即同步、到期提醒、儀表板的券清單） | ✅ 完成，依審查修正（v0.25），PR #5 已合併；還沒有用登入的帳號核對 |
-| M8 購買試算（分單＋用券最佳化、`planner.html`、比較表、「留著不用」） | ✅ 完成（v0.26），分支 `m8-planner`，還沒有獨立審查；還沒有用真的券、真的購物車金額核對 |
+| M8 購買試算（分單＋用券最佳化、`planner.html`、比較表、「留著不用」） | ✅ 完成，依審查修正（v0.27），分支 `m8-planner`；還沒有用真的券、真的購物車金額核對 |
 | **M9** | **下一個要做的**（匯出與 popup 摘要）。完成標準見 SPEC.md §9 的 M9 列 |
 
 - 規格版本：看 SPEC.md 第 3 行；每一版改了什麼看 CHANGELOG.md 最上面幾條。
@@ -55,7 +55,7 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m4     # M4 實機驗證�
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m5     # M5 實機驗證（儀表板，不到 1 分鐘，不連網；M5_SCREENSHOT=<png 路徑> 另存畫面）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m6     # M6 實機驗證（徽章與臨時查詢，約 1 分鐘，不連網；M6_SCREENSHOT=<資料夾> 另存畫面）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m7     # M7 實機驗證（優惠券同步，約 15 秒，不連網；M7_SCREENSHOT=<資料夾> 另存畫面）
-COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m8     # M8 實機驗證（購買試算與 n=15 的計算時間，約 40 秒，不連網；M8_SCREENSHOT=<資料夾> 另存畫面）
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m8     # M8 實機驗證（購買試算與 n=15 的計算時間，約 1 分鐘，不連網；M8_SCREENSHOT=<資料夾> 另存畫面）
 node tests/e2e/check-context-menu.ts                           # 原生右鍵選單（Windows 桌面，會跳出 Chrome 視窗約 20 秒，不連網）
 ```
 
@@ -101,7 +101,7 @@ node tests/e2e/check-context-menu.ts                           # 原生右鍵選
 - **對外請求**：`apiGet(key, params)` → `assertAllowed()` 完全比對 origin、path、參數。CSP 的 `connect-src` 寫到路徑。DLsite 的 WAF 對奇怪的參數回 403 HTML。
 - **退避的「波」**（`queue.ts` 的 `waves`、`Slot`，M6 審查）：送請求一律先 `acquireSlot()`，回傳 null 就不能送；記錄結果時把 slot 一起傳進去，同一波的失敗才不會重複計算。DLWatcher 只能經過 `requestDlwatcher()`（同一件同時只有一個請求）。
 - **優惠券**（M7）：請求只由 content script 發（`src/content/coupons.ts`），要不要同步只由 background 決定（`requestCouponSync()`）。任何一頁 DLsite 都可能觸發一次，所以開 DLsite 假頁面的實機驗證腳本都要回應 `/home/mypage/coupon/list/ajax`。券適不適用某件作品用 `couponAppliesTo()`，M8 沿用。解析失敗的欄位記在 `couponSync.invalidFields`（只有名稱與代碼），儀表板會列出來，核對真的帳號時先看這裡。
-- **購買試算**（M8）：`optimize()` 是純函式，試算頁與 worker 共用；改演算法一定要讓 `tests/planner.test.ts` 的暴力窮舉通過，標準答案不能呼叫程式裡的計算函式。storage 的 `snapshots`、`items`、`coupons` 都是**陣列**，實機驗證直接寫 storage 時寫成物件會被整份丟掉。
+- **購買試算**（M8）：`optimize()` 是純函式，試算頁與 worker 共用；改演算法一定要讓 `tests/planner.test.ts` 的暴力窮舉通過，標準答案不能呼叫程式裡的計算函式。13 件以上而且定額的一次性券超過 8 次時是近似（planner.md §12.2 第 6 步），畫面會說明。storage 的 `snapshots`、`items`、`coupons` 都是**陣列**，實機驗證直接寫 storage 時寫成物件會被整份丟掉。
 - **送訊息給分頁一定要有逾時**（M7 審查）：被 Chrome 凍結或停在 `alert()` 的分頁，`tabs.sendMessage` 不回覆也不報錯，`await` 會一直等。
 - **zod 4 的 `z.unknown()` 會要求鍵存在**：外部資料裡可以省略的欄位要寫 `.optional()`。
 - **加入追蹤**：每一種加入方式都要經過 `startTracking()`（它會先試 `adoptLookup()`），不要直接呼叫 `requestChecks()`。
@@ -158,7 +158,7 @@ tests/e2e/                          CDP 實機驗證腳本
 - 徽章沒有在登入狀態、也沒有在手機版（`-touch`）頁面上實際看過；真正的 popup 視窗沒有測過（只測過開在分頁裡的 `popup.html`）。
 - `limited_usage_count` 是已用次數還是剩餘次數還沒確認（planner.md §10.2 i），不能直接拿 `count >= limit` 當成用完。目前有次數上限的券照樣提醒、只寫出數字（v0.25，使用者決定）；使用者拿到這種券、比對用一次前後的數字之後，再改成用完就不提醒。
 - M7 的優惠券同步沒有用登入的帳號測過：要請使用者在自己的 Chrome 載入擴充功能，核對儀表板的券和「マイページ → クーポン管理」是否一致（verification.md「優惠券 API」）。不要為了核對去要使用者的登入資料，也不要打開 `/home/mypage/coupon`。
-- 購買試算的規則（planner.md §10.2）都還是預設值，沒有和 DLsite 購物車的金額比對過。最值得先確認的是 a（超過單價上限是不是整件不適用）、b（沒寫清楚的券能不能用在特價中的作品）、h（整筆折抵券的門檻）。點數的算法也沒有核對過。
+- 購買試算的規則（planner.md §10.2）都還是預設值，沒有和 DLsite 購物車的金額比對過。最值得先確認的是 a（超過單價上限是不是整件不適用）、p（單價上限是不是只限同人作品）、b（沒寫清楚的券能不能用在特價中的作品）、h（整筆折抵券的門檻）。點數的算法也沒有核對過。
 - 從 DLsite 購物車刪除作品**不會**取消追蹤：這是使用者確認過的行為（§2 F1），不是 bug。
 - 其他各里程碑的待確認項目見 `docs/verification.md` 裡的「未確認」。
 

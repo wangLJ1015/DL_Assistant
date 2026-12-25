@@ -79,6 +79,30 @@ describe('lookupWork', () => {
     expect([calls('productInfo'), calls('dlwatcher')]).toEqual([2, 2]);
   });
 
+  it('fresh: asks for the price again after 10 minutes, DLWatcher still at most once in 23 hours (M8 review)', async () => {
+    await lookupWork(ID);
+    patch = { price: 1980 };
+    advance(9 * 60_000);
+    await lookupWork(ID, { fresh: true });
+    expect([calls('productInfo'), calls('dlwatcher')]).toEqual([1, 1]);
+    advance(2 * 60_000);
+    expect(await lookupWork(ID)).not.toMatchObject({ snapshot: { price: 1980 } }); // 沒有 fresh 照用快取
+    expect(await lookupWork(ID, { fresh: true })).toMatchObject({ ok: true, snapshot: { price: 1980 }, history: { id: ID } });
+    expect([calls('productInfo'), calls('dlwatcher')]).toEqual([2, 1]);
+  });
+
+  it('fresh: a failure keeps the cached price, a work that is gone drops it', async () => {
+    await lookupWork(ID);
+    advance(11 * 60_000);
+    product = () => ({ ok: false, kind: 'network' });
+    expect(await lookupWork(ID, { fresh: true })).toEqual({ ok: false, reason: 'failed' });
+    expect((await readLookupCache()).has(ID)).toBe(true);
+    advance(11 * 60_000);
+    product = () => ({ ok: true, status: 200, text: '[]' });
+    expect(await lookupWork(ID, { fresh: true })).toEqual({ ok: false, reason: 'notFound' });
+    expect((await readLookupCache()).has(ID)).toBe(false);
+  });
+
   it('shares one request between simultaneous lookups', async () => {
     const [a, b] = await Promise.all([lookupWork(ID), lookupWork(ID)]);
     expect(a).toEqual(b);

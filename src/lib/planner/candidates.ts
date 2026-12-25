@@ -4,6 +4,8 @@ import { isoToMs } from '../dates';
 import type { Coupon, PriceSnapshot } from '../models';
 import { isOnSale } from '../rules';
 
+const DAY_MS = 86_400_000;
+
 /** 沒有列入試算的原因（§12.1）。usedUp：剩餘次數依推測是 0（§10.2 i）。 */
 export type ExcludedReason = 'reserved' | 'expired' | 'upcoming' | 'unusable' | 'usedUp';
 export interface ExcludedCoupon {
@@ -50,17 +52,21 @@ export function unknownDiscountedCoupons(coupons: readonly Coupon[], works: read
   return coupons.filter((c) => c.appliesToDiscounted === null && onSale.some((s) => couponAppliesTo(c, s, nowMs, true)));
 }
 
-/** 下一個會讓試算結果改變的時間（券到期或開始、特價截止）。沒有時是 undefined。 */
+/** 下一個會讓試算結果改變的時間（券到期或開始、有次數的券少一天、特價截止）。沒有時是 undefined。 */
 export function nextChangeAt(coupons: Iterable<Coupon>, works: Iterable<PriceSnapshot>, nowMs: number): number | undefined {
   let next: number | undefined;
-  const consider = (iso: string | undefined) => {
-    if (iso === undefined) return;
-    const t = isoToMs(iso);
+  const considerMs = (t: number) => {
     if (t > nowMs && (next === undefined || t < next)) next = t;
+  };
+  const consider = (iso: string | undefined) => {
+    if (iso !== undefined) considerMs(isoToMs(iso));
   };
   for (const c of coupons) {
     consider(c.startsAt);
     consider(c.expiresAt);
+    // 保留分數看剩餘天數（§12.2 第 3 步）：少一天時，該先用哪一張可能不同
+    const left = isoToMs(c.expiresAt) - nowMs;
+    if (left >= DAY_MS && remainingUses(c) !== Infinity) considerMs(isoToMs(c.expiresAt) - Math.floor(left / DAY_MS) * DAY_MS + 1);
   }
   for (const s of works) if (s.isDiscount) consider(s.discountEnd);
   return next;

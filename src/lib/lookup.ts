@@ -20,7 +20,17 @@ import {
 } from './queue';
 import { claimRecheckInQueue, releaseRecheck, wasNotSent } from './recheck-cooldown';
 import { evaluateWork } from './rules';
-import { readItems, readNotified, readRuleState, readSettings, readSnapshots, SESSION_KEYS, writeQueue, writeStore } from './storage';
+import {
+  readItems,
+  readNotified,
+  readRuleState,
+  readSettings,
+  readSnapshots,
+  RECHECK_COOLDOWN_MS,
+  SESSION_KEYS,
+  writeQueue,
+  writeStore,
+} from './storage';
 
 export const LOOKUP_TTL_MS = 24 * 3_600_000;
 export const LOOKUP_CACHE_MAX = 200;
@@ -88,29 +98,36 @@ function saleEndedSince(e: LookupEntry): boolean {
 
 const inflight = new Map<string, Promise<LookupReply>>();
 
-/** `lookup {id}`：同一件作品同時被查兩次（連按、兩個分頁）時共用同一次查詢。頻率上限由呼叫端檢查。 */
-export function lookupWork(id: string): Promise<LookupReply> {
+/** `lookup {id}`：同一件作品同時被查兩次（連按、兩個分頁）時共用同一次查詢。頻率上限由呼叫端檢查。
+ * `fresh`：快取的現價超過 10 分鐘（和重新查價的冷卻相同）就重查；DLWatcher 仍照 23 小時的規則。 */
+export function lookupWork(id: string, opts: { fresh?: boolean } = {}): Promise<LookupReply> {
   const running = inflight.get(id);
   if (running) return running;
-  const job = runLookup(id).finally(() => inflight.delete(id));
+  const job = runLookup(id, opts.fresh === true).finally(() => inflight.delete(id));
   inflight.set(id, job);
   return job;
 }
 
-async function runLookup(id: string): Promise<LookupReply> {
+/** 重查才發現已經下架：快取的舊價格也不能再用。 */
+async function notFound(id: string, cached: LookupEntry | undefined): Promise<LookupReply> {
+  if (cached) await writeQueue(() => deleteLookupEntryInQueue(id));
+  return { ok: false, reason: 'notFound' };
+}
+
+async function runLookup(id: string, fresh: boolean): Promise<LookupReply> {
   const item = (await readItems()).get(id);
   if (item) return trackedReply(item);
 
   const cached = (await readLookupCache()).get(id);
   let entry = cached;
-  if (!entry || saleEndedSince(entry)) {
+  if (!entry || saleEndedSince(entry) || (fresh && Date.now() - isoToMs(entry.fetchedAt) >= RECHECK_COOLDOWN_MS)) {
     const r = await lookupProductRequest(() => fetchProduct(id));
     if (!r) return { ok: false, reason: 'failed' };
-    if (r.kind === 'missing') return { ok: false, reason: 'notFound' };
+    if (r.kind === 'missing') return notFound(id, cached);
     if (r.kind !== 'found') return { ok: false, reason: 'failed' };
     const fetchedAt = nowIso();
     const snapshot = toSnapshot(r.info, undefined, fetchedAt);
-    if (!snapshot) return { ok: false, reason: 'notFound' }; // 已停止販售（§5.3：is_sold_out 視同查不到）
+    if (!snapshot) return notFound(id, cached); // 已停止販售（§5.3：is_sold_out 視同查不到）
     entry = {
       id,
       work: { title: r.info.title, imageUrl: r.info.imageUrl, site: r.info.siteId },

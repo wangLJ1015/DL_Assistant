@@ -64,7 +64,7 @@ export function couponConditionSummary(c: Coupon): string {
   else if (c.eligibility.type === 'payment') parts.push('整筆結帳折抵');
   if (c.minSpend > 0) parts.push(`滿 ¥${c.minSpend.toLocaleString('ja-JP')}`);
   if (c.minItems > 1) parts.push(`至少 ${c.minItems} 件`);
-  if (c.maxItemPrice !== undefined) parts.push(`單價 ¥${c.maxItemPrice.toLocaleString('ja-JP')} 以下`);
+  if (c.maxItemPrice !== undefined) parts.push(`同人作品單價 ¥${c.maxItemPrice.toLocaleString('ja-JP')} 以下`);
   parts.push(c.multiUse ? '可重複使用' : '限用一次');
   const usage = couponUsageText(c);
   if (usage) parts.push(usage);

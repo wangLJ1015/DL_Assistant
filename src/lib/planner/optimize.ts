@@ -6,7 +6,7 @@ import { remainingUses } from './candidates';
 
 /** F15：一次最多試算幾件。 */
 export const MAX_PLAN_WORKS = 15;
-/** §12.2 第 6 步：件數達到這個值時，一次性券只留效益最大的 MAX_LIMITED 張。 */
+/** §12.2 第 6 步：件數達到這個值時，要一次一次展開的券（定額的一次性券）只留最有用的 MAX_LIMITED 次。 */
 export const TRUNCATE_FROM_WORKS = 13;
 export const MAX_LIMITED = 8;
 
@@ -47,8 +47,8 @@ export interface PlanResult {
   single: PlanOrder | null;
   /** 件數與一次性券都多時，沒有考慮到的券（§12.2 第 6 步）。 */
   notConsidered: string[];
-  /** 這次用不到的券。noWork：沒有適用的作品；threshold：全部放在一起也沒達到門檻。 */
-  useless: { key: string; why: 'noWork' | 'threshold' }[];
+  /** 這次用不到的券。noWork：沒有適用的作品；threshold：全部放在一起也沒達到門檻；tooSmall：達到門檻，但折扣捨去後是 0。 */
+  useless: { key: string; why: 'noWork' | 'threshold' | 'tooSmall' }[];
 }
 
 /** 用一次的券；cost 是保留分數的成本（§12.2 第 3 步），真正可重複使用的券是 0。 */
@@ -58,7 +58,9 @@ interface Use {
 }
 
 interface Prepared {
+  /** 每一單都可以拿來選的券：沒有次數限制的，以及次數不可能用完的（見 usableOrders）。 */
   reusable: Use[];
+  /** 要一張一張算的：一個元素是一次。 */
   limited: Use[];
   notConsidered: string[];
   useless: PlanResult['useless'];
@@ -140,49 +142,74 @@ const effectKey = (c: Coupon) =>
     c.appliesToDiscounted,
   ]);
 
-/** §12.2 第 1 步與第 6 步：分成可重複使用與一次性，去掉用不到的，一次性券太多時只留效益最大的。 */
+/**
+ * 這張券最多有可能用在幾單（§12.2 第 1 步）。剩餘次數不少於這個數字時，次數不構成限制，不必一次一次展開。
+ * - 折扣率券是 1：折扣逐件計算、門檻隨作品增加只會更容易達到，所以兩單都用它，不會比合成一單省，還多花一次。
+ * - 定額券：每一單都要有適用的作品，而且各自達到門檻。
+ */
+function usableOrders(c: Coupon, prices: readonly number[]): number {
+  if (c.kind === 'rate') return 1;
+  const base = prices.reduce((a, b) => a + b, 0);
+  return Math.min(
+    prices.filter((p) => p > 0).length,
+    Math.floor(prices.length / c.minItems),
+    c.minSpend > 0 ? Math.floor(base / c.minSpend) : Infinity,
+  );
+}
+
+/** 定額券第 index 次（從 0 起算）大約還能省多少：用來決定名額給誰，不影響金額的計算。prices 由大到小。 */
+function worthOf(c: Coupon, prices: readonly number[], index: number): number {
+  const base = prices.reduce((a, b) => a + b, 0);
+  return Math.min(c.value, Math.max(prices[index] ?? 0, base - index * c.value));
+}
+
+/** §12.2 第 1 步與第 6 步：分成可重複選用與一次性，去掉用不到的，一次性券太多時只留最有用的。 */
 function prepare(req: PlanRequest, tables: Tables): Prepared {
-  const n = req.works.length;
   const all = tables.size - 1;
   const out: Prepared = { reusable: [], limited: [], notConsidered: [], useless: [] };
   // 同分時先到期的優先；順序固定，結果才不會隨 storage 的順序改變
   const coupons = [...req.coupons].sort((a, b) => expiryOf(a) - expiryOf(b) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  const benefit = new Map<string, number>();
   const kept = new Map<string, number>();
+  const limited: (Use & { worth: number })[] = [];
   for (const coupon of coupons) {
     // 折扣隨作品增加只增不減：全部放在一起都沒有折扣，任何分法都用不到這張券
     tables.fill(coupon);
+    const eligible = tables.eligible(coupon);
+    const prices = req.works.flatMap((s, i) => (eligible[i] ? [s.price] : [])).sort((a, b) => b - a);
     if (tables.discount[all] === 0) {
-      out.useless.push({ key: coupon.key, why: tables.eligible(coupon).some(Boolean) ? 'threshold' : 'noWork' });
+      const reached = prices.length >= coupon.minItems && prices.reduce((a, b) => a + b, 0) >= coupon.minSpend;
+      out.useless.push({ key: coupon.key, why: prices.length === 0 ? 'noWork' : reached ? 'tooSmall' : 'threshold' });
       continue;
     }
-    benefit.set(coupon.key, tables.discount[all]!);
     const uses = remainingUses(coupon);
     const cost = uses === Infinity ? 0 : Math.max(0, Math.floor((expiryOf(coupon) - req.nowMs) / DAY_MS)) + 1;
-    if (uses >= n) {
+    const orders = usableOrders(coupon, prices);
+    const key = effectKey(coupon);
+    if (uses >= orders) {
       out.reusable.push({ coupon, cost });
+      kept.set(key, orders);
       continue;
     }
-    // 相同的券最多用在 n 單，留到期最早的 n 張就夠（coupons 已經照到期日排好）
-    const key = effectKey(coupon);
+    // 相同的券合起來最多用在 orders 單，留到期最早的就夠（coupons 已經照到期日排好）
     const have = kept.get(key) ?? 0;
-    const take = Math.min(uses, n - have);
+    const take = Math.min(uses, orders - have);
     kept.set(key, have + take);
-    for (let i = 0; i < take; i++) out.limited.push({ coupon, cost });
+    for (let i = 0; i < take; i++) limited.push({ coupon, cost, worth: worthOf(coupon, prices, have + i) });
   }
-  if (n >= TRUNCATE_FROM_WORKS && out.limited.length > MAX_LIMITED) {
-    out.limited.sort((a, b) => benefit.get(b.coupon.key)! - benefit.get(a.coupon.key)! || expiryOf(a.coupon) - expiryOf(b.coupon));
-    out.notConsidered = [...new Set(out.limited.splice(MAX_LIMITED).map((u) => u.coupon.key))];
+  if (req.works.length >= TRUNCATE_FROM_WORKS && limited.length > MAX_LIMITED) {
+    limited.sort((a, b) => b.worth - a.worth || expiryOf(a.coupon) - expiryOf(b.coupon));
+    out.notConsidered = [...new Set(limited.splice(MAX_LIMITED).map((u) => u.coupon.key))];
   }
+  out.limited = limited;
   return out;
 }
 
-/** 大約要比較幾次；用來決定要不要放進 Web Worker（§12.2 第 6 步）。 */
+/** 大約要比較幾次（只會多估）；用來決定要不要放進 Web Worker（§12.2 第 6 步）。折扣率券不必一次一次展開。 */
 export function estimateSteps(req: PlanRequest): number {
   const n = req.works.length;
   const limited = req.coupons.reduce((sum, c) => {
     const uses = remainingUses(c);
-    return sum + (uses >= n ? 0 : uses);
+    return sum + (c.kind === 'rate' || uses >= n ? 0 : uses);
   }, 0);
   const used = n >= TRUNCATE_FROM_WORKS ? Math.min(limited, MAX_LIMITED) : limited;
   return (used + 1) * 3 ** n + req.coupons.length * 2 ** n;
@@ -224,7 +251,7 @@ export function optimize(req: PlanRequest): PlanResult {
   };
   if (n === 0) return result;
 
-  // ---- 每個子集合當成一單：不用券，或用一張可重複使用的券（§12.2 第 4 步的 bestR）----
+  // ---- 每個子集合當成一單：不用券，或用一張 reusable 的券（§12.2 第 4 步的 bestR）----
   const bestHi = new Float64Array(size);
   const bestLo = new Float64Array(size).fill(-1);
   const bestCoupon = new Int32Array(size).fill(-1);
