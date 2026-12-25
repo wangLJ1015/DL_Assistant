@@ -9,12 +9,12 @@ import type { Coupon, CouponSyncState } from '../lib/models';
 import { couponValueText } from '../lib/notify';
 import { readCoupons, readCouponSync, STORAGE_KEYS } from '../lib/storage';
 
-interface CouponData {
+export interface CouponData {
   coupons: Coupon[];
   sync: CouponSyncState;
 }
 
-function useCoupons(): CouponData | null {
+export function useCoupons(): CouponData | null {
   const [data, setData] = useState<CouponData | null>(null);
   useEffect(() => {
     let alive = true;
@@ -40,7 +40,7 @@ function useCoupons(): CouponData | null {
 /** 按下「立即同步」後最多等多久（background 找分頁最多約 15 秒，content script 的請求 30 秒逾時）。 */
 const RESULT_WAIT_MS = 50_000;
 
-function SyncStatus({ coupons, sync }: CouponData) {
+export function SyncStatus({ coupons, sync }: CouponData) {
   const [busy, setBusy] = useState(false);
   /** 正在等哪個時間之後的結果。按下去就開始算：background 沒有回覆時也會逾時，按鈕不會一直停用。 */
   const [waitingSince, setWaitingSince] = useState<number | null>(null);

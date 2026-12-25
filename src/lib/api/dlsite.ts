@@ -21,6 +21,8 @@ export const productEntrySchema = z.object({
   work_type: z.string().regex(/^[A-Z0-9]{1,20}$/),
   custom_genres: z.array(z.string().max(100)).max(200),
   is_noreduction: z.boolean(),
+  /** 組合折扣（まとめ買い）活動；只用來在試算頁提示，看不懂時當作沒有，不影響這一筆的其他欄位。 */
+  bulkbuy_key: optionalText(100).catch(undefined),
 });
 export type ProductEntry = z.output<typeof productEntrySchema>;
 
@@ -113,6 +115,7 @@ function availableFrom(info: ProductInfo, checkedAt: string, prev?: PriceSnapsho
     checkedAt,
   };
   if (e.campaign_id !== undefined) snap.campaignId = e.campaign_id;
+  if (e.bulkbuy_key !== undefined) snap.bulkbuyKey = e.bulkbuy_key;
   if (e.discount_end_date !== undefined) {
     const end = resolveDiscountEnd(e.discount_end_date, checkedAt);
     if (end.kind === 'known') snap.discountEnd = end.iso;

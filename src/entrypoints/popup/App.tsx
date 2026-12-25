@@ -310,13 +310,22 @@ export function App() {
       <div className="mb-2 flex items-center justify-between">
         <h1 className="text-base font-bold">DL_Assistant</h1>
         {/* 開啟儀表板（§3.4：開分頁只能用 nav.ts 的 openTab）。 */}
-        <button
-          type="button"
-          className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
-          onClick={() => void openTab(extPageUrl('dashboard'))}
-        >
-          開啟儀表板
-        </button>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
+            onClick={() => void openTab(extPageUrl('planner'))}
+          >
+            購買試算
+          </button>
+          <button
+            type="button"
+            className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
+            onClick={() => void openTab(extPageUrl('dashboard'))}
+          >
+            開啟儀表板
+          </button>
+        </div>
       </div>
       {dbOutdated && (
         <p role="alert" className="mb-2 rounded bg-amber-100 px-2 py-1 text-amber-900">

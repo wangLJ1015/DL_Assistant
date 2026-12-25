@@ -169,11 +169,22 @@ describe('toSnapshot', () => {
       discountRate: 30,
       discountEnd: '2026-11-26T04:59:00.000Z',
       campaignId: 't825ai',
+      bulkbuyKey: 'set20261120anniv65',
       pointRate: 6,
       couponFacts: { siteId: 'home', workType: 'SOU', customGenres: expect.any(Array), noReduction: false },
       checkedAt: '2026-11-23T06:00:00.000Z',
     });
   });
+
+  it.each([[null], [undefined], [''], [123], [{ a: 1 }], ['x'.repeat(101)]])(
+    'an unusable bulkbuy_key (%j) is ignored, not an error',
+    (key) => {
+      const r = parseProductInfoResponse(JSON.stringify({ RJ01014447: { ...(realEntry as object), bulkbuy_key: key } }), ['RJ01014447']);
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.invalid).toEqual([]);
+      expect(toSnapshot(r.found.get('RJ01014447')!, undefined, '2026-11-23T06:00:00.000Z')).not.toHaveProperty('bulkbuyKey');
+    },
+  );
 
   it('sold out keeps previous prices; without previous data writes nothing (§5.3)', () => {
     const soldOut = { ...info, entry: { ...info.entry, is_sold_out: true, price: 1 } };
