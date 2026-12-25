@@ -4,7 +4,7 @@ import { nowIso } from './dates';
 import { isWorkId } from './ids';
 import { adoptLookup, readLookupCache } from './lookup';
 import { MAX_TRACKED_ITEMS, WORK_RULES, type Settings, type TrackedItem } from './models';
-import type { WriteReply } from './messages';
+import type { SettingsPartial, WriteReply } from './messages';
 import { enqueueDlwatcher, kick, rescheduleCheck, requestChecks } from './queue';
 import { claimRecheckInQueue, releaseRecheck, type CooldownClaim } from './recheck-cooldown';
 import { ruleStateKey, targetStateFor } from './rules';
@@ -176,21 +176,30 @@ export async function recheck(ids: readonly string[]): Promise<WriteReply> {
   return r.invalid > 0 ? { ok: false, reason: 'invalidData' } : { ok: true };
 }
 
-export async function updateSettings(partial: Partial<Settings>): Promise<WriteReply> {
+export async function updateSettings(partial: SettingsPartial): Promise<WriteReply> {
   const { before, after } = await writeQueue(async () => {
     const cur = await readSettings();
-    const next: Settings = { ...cur };
-    for (const [k, v] of Object.entries(partial) as [keyof Settings, unknown][]) {
-      if (v !== undefined) (next as Record<string, unknown>)[k] = k === 'rules' ? { ...(v as Settings['rules']) } : v;
+    const next: Settings = { ...cur, rules: { ...cur.rules } };
+    for (const [k, v] of Object.entries(partial)) {
+      if (k !== 'rules' && v !== undefined) (next as Record<string, unknown>)[k] = v;
+    }
+    // rules 只有要改的那幾條（§3.2.4），在寫入佇列裡合併
+    for (const [k, v] of Object.entries(partial.rules ?? {})) {
+      if (v !== undefined) next.rules[k as keyof Settings['rules']] = v;
     }
     await writeStore({ settings: next });
     return { before: cur, after: next };
   });
-  // §3.2.4：改查價週期時重建 alarm。
-  if (after.checkIntervalHours !== before.checkIntervalHours) await rescheduleCheck(after);
-  // 重新開啟 DLWatcher：補查 23 小時內沒請求過的作品（關閉時佇列由 queue.ts 清掉）。
-  if (after.dlwatcherEnabled && !before.dlwatcherEnabled) await refillDlwatcher();
+  // §3.2.4：改查價週期時重建 alarm。失敗時 service worker 下次啟動會發現週期不對再重建（ensureSchedule）。
+  if (after.checkIntervalHours !== before.checkIntervalHours) await afterSaved(rescheduleCheck(after));
+  // 重新開啟 DLWatcher：補查 23 小時內沒請求過的作品（關閉時佇列由 queue.ts 清掉）。失敗時下一輪定時查價會補上。
+  if (after.dlwatcherEnabled && !before.dlwatcherEnabled) await afterSaved(refillDlwatcher());
   return { ok: true };
+}
+
+/** 設定已經寫入之後的步驟：失敗只記錄，不能回覆失敗，否則畫面會說「沒有儲存」（M10 審查）。 */
+async function afterSaved(step: Promise<void>): Promise<void> {
+  await step.catch((e: unknown) => console.error('[DL_Assistant] 設定已儲存，但後續步驟失敗', e));
 }
 
 /** `resumeDlwatcher`（§3.6）：使用者手動重新開啟被自動暫停的 DLWatcher。 */
@@ -199,7 +208,7 @@ export async function resumeDlwatcher(): Promise<WriteReply> {
     const { dlwatcherAutoPausedAt: _, ...rest } = await readSettings();
     await writeStore({ settings: rest, dlwatcherHealth: {} });
   });
-  await refillDlwatcher();
+  await afterSaved(refillDlwatcher());
   return { ok: true };
 }
 

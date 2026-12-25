@@ -50,10 +50,12 @@ export const settingsPartialSchema = z
     treatUnknownDiscountedAsUsable: z.boolean(),
     hideTitlesInNotifications: z.boolean(),
     showBadge: z.boolean(),
-    rules: rulesSchema,
+    /** 只送要改的規則，background 合併（v0.32）：兩個頁面同時改不同的規則才不會互相蓋掉。 */
+    rules: rulesSchema.partial(),
   })
   .partial()
   .strict();
+export type SettingsPartial = z.infer<typeof settingsPartialSchema>;
 
 export const extMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('track'), id: workId, from: z.enum(['manual', 'lookup']) }).strict(),

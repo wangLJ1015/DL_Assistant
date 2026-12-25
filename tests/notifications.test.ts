@@ -317,6 +317,47 @@ describe('§6.2 content and click', () => {
     expect(createdList()).toHaveLength(0);
   });
 
+  it('turning a rule back on does not notify about a sale that started while it was off (F17)', async () => {
+    const [id] = ids(1);
+    await seed([id!]);
+    const rules = (await readSettings()).rules;
+    await updateSettings({ rules: { ...rules, sale: false, lowest: false } });
+    setAll([id!], { price: 2000 });
+    await check([id!]);
+    setAll([id!], { price: 1000, campaign: 'c1' });
+    await check([id!]);
+    await updateSettings({ rules });
+    await check([id!]);
+    expect(createdList()).toHaveLength(0);
+    // 下一段優惠照常通知
+    setAll([id!], { price: 1000, campaign: 'c2' });
+    await check([id!]);
+    expect(createdList()).toHaveLength(1);
+  });
+
+  it('turning target and ending back on does not notify about conditions met while they were off (F17)', async () => {
+    const list = ids(2);
+    const [target, ending] = list;
+    await seed(list);
+    setAll(list, { price: 2000 });
+    await check(list);
+    await setTarget(target!, 1500);
+    const off = { sale: false, lowest: false, target: false, ending: false };
+    await updateSettings({ rules: off });
+    // JST 的牆上時間，12 小時後截止
+    const end = new Date(Date.now() + (12 + 9) * 3_600_000).toISOString().slice(0, 19).replace('T', ' ');
+    setAll([target!], { price: 1000, campaign: 'c1' });
+    setAll([ending!], { price: 1000, campaign: 'c1', end });
+    await check(list);
+    // 對照組：兩條規則真的都成立了
+    const state = await readRuleState();
+    expect(state.get(ruleStateKey('work', target!, 'target'))?.active).toBe(true);
+    expect(state.get(ruleStateKey('work', ending!, 'ending'))?.active).toBe(true);
+    await updateSettings({ rules: { target: true, ending: true } });
+    await check(list);
+    expect(createdList()).toHaveLength(0);
+  });
+
   it('click: a single work opens its work page, a merged one opens dashboard.html?n=<id>, then the notification is cleared', async () => {
     const list = ids(3);
     await seed(list);

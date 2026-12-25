@@ -39,7 +39,7 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 /** 自動同步：上次成功之後至少隔這麼久。 */
 export const SYNC_INTERVAL_MS = 6 * HOUR;
-/** 上次結果不是 ok：至少隔這麼久才再試（未登入時每開一頁都會問一次）。 */
+/** 上次結果不是 ok，或一直沒有收到結果：至少隔這麼久才再試（未登入時每開一頁都會問一次）。 */
 export const SYNC_RETRY_MS = HOUR;
 export const SYNC_LOCK_MS = 2 * MIN;
 export const PENDING_MANUAL_MS = MIN;
@@ -77,6 +77,11 @@ function within(at: string | undefined, ms: number): boolean {
   const elapsed = Date.now() - isoToMs(at);
   return elapsed >= 0 && elapsed < ms;
 }
+/** 最近一次發出的 token 沒有收到結果：分頁在同步途中關掉或換頁了（M10 審查）。 */
+function isUnanswered(state: CouponSyncState): boolean {
+  if (state.lastAttemptAt === undefined) return false;
+  return state.lastResultAt === undefined || isoToMs(state.lastAttemptAt) > isoToMs(state.lastResultAt);
+}
 const after = (ms: number) => msToIso(Date.now() + ms);
 
 /** 分頁編號與文件編號：同步鎖要記住是哪一個文件拿到 token。 */
@@ -97,9 +102,10 @@ export function requestCouponSync(sender: SenderLike): Promise<ShouldSyncReply> 
     if ((await readPending())?.tabId === doc.tabId) {
       await browser.storage.session.remove(SESSION_KEYS.pendingManual);
     } else {
-      // 3. 6 小時內同步過，或 1 小時內失敗過
+      // 3. 6 小時內同步過，或 1 小時內失敗過、沒有收到結果（請求可能已經送出）
       if (within(state.lastSuccessAt, SYNC_INTERVAL_MS)) return { sync: false };
-      if (state.lastResult !== undefined && state.lastResult !== 'ok' && within(state.lastAttemptAt, SYNC_RETRY_MS)) return { sync: false };
+      const failed = state.lastResult !== undefined && state.lastResult !== 'ok';
+      if ((failed || isUnanswered(state)) && within(state.lastAttemptAt, SYNC_RETRY_MS)) return { sync: false };
     }
     // 4. 發 token，同時就是同步鎖
     const token = crypto.randomUUID();

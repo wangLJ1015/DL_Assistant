@@ -173,6 +173,21 @@ describe('§4.1 queues', () => {
     expect(await fakeBrowser.alarms.get(ALARM_CHECK)).toMatchObject({ periodInMinutes: 120 });
   });
 
+  it('a shorter interval that has already passed runs at the next service worker start, not after a full interval (F17)', async () => {
+    await seed(ids(1));
+    const fiveHoursAgo = new Date(Date.now() - 5 * 3_600_000).toISOString();
+    await writeStore({ lastRunAt: fiveHoursAgo });
+    await ensureSchedule(); // 6 小時：還沒到
+    await whenIdle();
+    expect(calls('productInfo')).toHaveLength(0);
+    await tracking.updateSettings({ checkIntervalHours: 1 });
+    await whenIdle();
+    expect(calls('productInfo')).toHaveLength(0);
+    await ensureSchedule();
+    await vi.waitFor(() => expect(calls('productInfo')).toHaveLength(1));
+    await whenIdle();
+  });
+
   it('front-enqueued works are checked first', async () => {
     await seed(ids(3));
     await enqueue('productInfo', ['RJ00000001', 'RJ00000002']);

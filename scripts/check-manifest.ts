@@ -11,6 +11,7 @@ import {
   CSS_FETCH_RE,
   MANIFEST_CSP,
   MANIFEST_HOST_PERMISSIONS,
+  MANIFEST_OPTIONS_UI,
   MANIFEST_PERMISSIONS,
   MINIMUM_CHROME_VERSION,
 } from './manifest-policy.ts';
@@ -52,6 +53,16 @@ if (/localhost|127\.0\.0\.1/.test(manifestText)) fail('manifest mentions localho
 if (/unsafe-eval|unsafe-inline|wasm-unsafe-eval/.test(manifestText)) fail('manifest allows unsafe-eval / unsafe-inline');
 if ('web_accessible_resources' in manifest) fail('web_accessible_resources must not be declared (§7.1)');
 if ('sandbox' in manifest) fail('sandbox pages are not allowed');
+
+const ou = manifest.options_ui as Record<string, unknown> | undefined;
+if (
+  !ou ||
+  Object.keys(ou).length !== 2 ||
+  ou.page !== MANIFEST_OPTIONS_UI.page ||
+  ou.open_in_tab !== MANIFEST_OPTIONS_UI.open_in_tab ||
+  'options_page' in manifest
+)
+  fail(`options_ui must be exactly ${JSON.stringify(MANIFEST_OPTIONS_UI)} (§7.1)`);
 
 const ec = manifest.externally_connectable as { ids?: unknown; matches?: unknown } | undefined;
 if (!ec || !sameList(ec.ids, []) || !sameList(ec.matches, []) || Object.keys(ec).length !== 2) {

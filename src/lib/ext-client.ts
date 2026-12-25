@@ -2,12 +2,27 @@
 import { browser } from 'wxt/browser';
 import type { ExtMessage, LookupReply, WriteReply } from './messages';
 
-export async function send(msg: ExtMessage): Promise<WriteReply> {
+/** 設定的訊息最多等這麼久：只寫 storage，不等對外請求。 */
+export const SETTINGS_TIMEOUT_MS = 10_000;
+
+/** `timeoutMs`：超過就回覆 `timeout`（那則訊息之後還是可能生效）。會等查價的訊息（`track`、`recheck`）不要設。 */
+export async function send(msg: ExtMessage, timeoutMs?: number): Promise<WriteReply> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const reply = (await browser.runtime.sendMessage(msg)) as WriteReply | undefined;
+    const sent = browser.runtime.sendMessage(msg) as Promise<WriteReply | undefined>;
+    const reply = await (timeoutMs === undefined
+      ? sent
+      : Promise.race([
+          sent,
+          new Promise<WriteReply>((resolve) => {
+            timer = setTimeout(() => resolve({ ok: false, reason: 'timeout' }), timeoutMs);
+          }),
+        ]));
     return reply ?? { ok: false, reason: 'noReply' };
   } catch {
     return { ok: false, reason: 'failed' };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -27,6 +42,7 @@ export const REASON_TEXT: Record<string, string> = {
   limit: '追蹤清單已達 1,000 件上限',
   invalidId: '作品編號格式不正確',
   noReply: '背景程式沒有回應，請稍後再試',
+  timeout: '背景程式沒有回應，不確定有沒有存下來',
   failed: '操作失敗，請稍後再試',
   network: '連不上 DLsite，請稍後再試',
   tooLarge: 'DLsite 回應異常',

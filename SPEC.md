@@ -1,6 +1,6 @@
 # DL_Assistant 專案規格書
 
-> 版本：v0.31（草案，試算頁的史低比較）　日期：2026-12-25
+> 版本：v0.33（草案，M10 依審查修正）　日期：2026-12-26
 > 一句話說明：Chrome 擴充功能。把 DLsite 加入購物車的作品自動列入追蹤，定時查價、顯示史低與價格走勢，出現優惠時跳出通知；也能隨時查任一作品的史低，並依你手上的優惠券算出最划算的買法。
 >
 > 變更紀錄見 [CHANGELOG.md](CHANGELOG.md)。規格分成四個檔案，章節編號跨檔案沿用：
@@ -50,9 +50,18 @@
 | F14 | 優惠券同步 | 在 DLsite 頁面上（已登入時），content script 以同源請求呼叫優惠券 API（§5.4），把持有的券存到本機；6 小時最多同步一次，popup 也有「立即同步」按鈕（流程見下方） | P0 |
 | F15 | 購買試算 | 選擇想買的作品（從購物車、追蹤清單或手動輸入編號，最多 15 件；「購物車」是最近一次打開購物車頁面時讀到的作品，存在 `lastCart`，畫面標示讀取時間），算出最便宜的「分單＋用券」組合，並列出每一單要放哪些作品、用哪張券、付多少。從 popup 或儀表板的「購買試算」按鈕開啟 `planner.html`（v0.26，頁面行為見下方） | P0 |
 | F16 | 試算比較 | 同時列出「全部一起買不用券」「全部一起買用最好的一張券」和「最佳方案」的金額，讓你看出省了多少；也可以勾選「這張券留著不用」再重算 | P1 |
+| F17 | 設定頁 | `options.html`：查價週期、每種通知的開關、「通知不顯示作品名稱」、DLWatcher 與徽章的開關，以及 §3.3 的隱私說明（v0.32，內容見下方） | P1 |
 
 **F7 儀表板的「距史低」（v0.30）**
 - 現價等於史低時：有 DLWatcher 的史低寫「與史低同價」；只有自己的紀錄寫「追蹤以來最低」，而且要有別的價格可以比（`hasOtherPrice()`：優惠中要有這段優惠之前的紀錄，沒有優惠時要出現過不同的價格），否則寫「—」。
+
+**F17 設定頁（v0.32）**
+- 開啟方式：popup 與儀表板的「設定」按鈕（`openTab(extPageUrl('options'))`），以及 Chrome 自己的「擴充功能選項」（manifest 的 `options_ui`，開在分頁裡，security.md §7.1）。popup 的「常用設定」保留 DLWatcher 與徽章兩個開關。
+- 改了就儲存，沒有「儲存」按鈕；一律送 `setSettings`，失敗時顯示原因並恢復成實際存著的值；訊息固定在畫面上方，在頁面下面改設定時也看得到（v0.33）。連續改好幾項時依序送出；通知規則只送改動的那一條，由 background 在寫入佇列裡合併，兩個頁面同時改不同的規則也不會互相蓋掉。儲存中不停用控制項（停用會讓鍵盤焦點消失）。
+- 一則訊息失敗不能擋住後面的修改（v0.33）：10 秒沒有回覆就說明「不確定有沒有存下來」並繼續送下一則；重讀設定失敗時說明畫面上的可能不是實際存著的，一開始就讀不到時請使用者重新整理，不停在「載入中…」。設定寫入之後的步驟（重建 alarm、補查 DLWatcher）失敗時只記錄、照樣回覆成功：設定已經存了，alarm 由 §4.1 的啟動檢查補上，DLWatcher 由下一輪查價補上。
+- 查價週期的選項是 1、2、3、4、6、8、12、24 小時；存著的值不在裡面時（schema 允許 1～24 的任何整數）也列出來。改了之後 alarm 從當下重新計時；但距離上次查價已經超過新的週期時，service worker 下次啟動就會先查一次（§4.1），可能是你打開 DLsite 頁面的時候。畫面照這樣寫（v0.33 更正：原本只寫「從當下重新計算下一次」，和 §4.1 矛盾）。
+- 通知規則重新開啟時，**已經成立的不補發**（關閉期間規則狀態照樣更新，§6.1 第 7 步），畫面寫明。「DLWatcher 已暫停」的通知沒有開關，畫面也寫明。
+- 試算用的兩個設定留在試算頁，設定頁只放按鈕連過去。
 
 **F9 popup 的優惠摘要與最近的通知（v0.28）**
 - 優惠摘要（`lib/deals.ts` 的 `findDeals()`）：打折中（`isOnSale`，§6）或現價不高於目標價的追蹤作品，寫出件數，最多列 5 件。暫停追蹤、查不到的不算；特價已經截止的也不算（手上的可能還是特價時的價格，不能拿來和目標價比）。例外（v0.29）：`discountEndStale`（截止日比查價時間早 7 天以上，§5.5）是日期本身不可信，價格是剛查到的，照樣和目標價比。
@@ -128,11 +137,14 @@
 - `encrypted_code` 不在 schema 裡，不儲存。原始回應字串只存在於解析函式的區域變數，**不 log、不存、不放進錯誤訊息**。錯誤訊息只記錄「哪個欄位不符」與 HTTP 狀態碼。
 - 測試 fixture 進 repo 前必須去掉 `encrypted_code`、任何帳號 ID、email、暱稱和個人時間戳。另加一個測試掃描 `tests/fixtures/**`，出現 `encrypted_code` 或 email 格式的字串就失敗。
 - zod 解析不使用 `reportInput` 之類會把原始值帶進錯誤物件的選項；錯誤只記錄 `issue.path` 與 `issue.code`。
-- 送給 DLWatcher 的只有作品編號，不送 cookie、帳號、購物車或優惠券內容。但對方仍會知道：你的 IP、查詢的作品編號與時間，也可能從請求辨識出這是本擴充功能；網域日後若換了持有者，新的持有者也會知道。設定頁寫明：「只有你按『查史低』或作品在追蹤清單裡時，才會把作品編號送給 DLWatcher。」並提供「關閉 DLWatcher」選項。
+- 送給 DLWatcher 的只有作品編號，不送 cookie、帳號、購物車或優惠券內容。但對方仍會知道：你的 IP、查詢的作品編號與時間，也可能從請求辨識出這是本擴充功能；網域日後若換了持有者，新的持有者也會知道。送出的時機只有三種：作品在追蹤清單裡、你按了「查史低」、在購買試算加入還沒有價格的作品（F15，走 §3.5 的臨時查詢）。設定頁與 popup 的開關說明都照這樣寫（v0.33 更正：原本漏了購買試算），並提供「關閉 DLWatcher」選項。
 - 設定頁也寫明 DLsite 與頁面腳本能知道的事：
-  - DLsite 每次查價會收到追蹤清單的作品編號（商品 API 不帶登入資訊，但 IP 和你瀏覽時相同），也可能從請求認出這是本擴充功能。
+  - DLsite 每次查價會收到要查的作品編號：追蹤清單，以及按「查史低」或在購買試算加入的作品（商品 API 不帶登入資訊，但 IP 和你瀏覽時相同），也可能從請求認出這是本擴充功能。
   - 頁面上的廣告與分析腳本可能偵測到本擴充功能已安裝（徽章的外框在頁面 DOM 裡；content script 的優惠券請求不會出現在頁面的 Resource Timing 紀錄，§10.3）。關閉徽章可以減少這類資訊。
-- 瀏覽作品頁本身不會發出查價或史低的請求（§3.5）。唯一的例外是優惠券同步（F14）：開啟任何 DLsite 頁面都可能觸發，成功後 6 小時內、失敗或未登入後 1 小時內不再請求。
+- 瀏覽作品頁本身不會去查那件作品的價格或史低（§3.5）。開啟 DLsite 頁面時可能發生的請求有三種，設定頁都寫明（v0.33 更正：原本寫唯一的例外是優惠券同步）：
+  - 優惠券同步（F14）：任何 DLsite 頁面都可能觸發，成功後 6 小時內、失敗、未登入或沒有收到結果後 1 小時內不會自動再請求；「立即同步」不受這個限制。
+  - 定時查價：頁面會叫醒 service worker，距離上次查價超過週期時就在這時查追蹤清單（§4.1）。查的是追蹤清單，和你打開哪一頁無關。
+  - 打開購物車頁或按加入購物車（F1、F2）：新加入追蹤的作品會查價。
 - 匯出時提醒「這份檔案包含你的追蹤清單（可能含 R18 作品）」。
 
 ### 3.4 對外請求與帳號操作的邊界
@@ -174,7 +186,7 @@
   - 任何一件成功就清掉 `dlwatcherHealth`。
   - 失敗（驗證失敗、不通過檢查、429／5xx、其他 4xx，以及**商品 API 同時連得上時**的 DLWatcher 連不上）時記下 `lastFailureAt`；`allFailingSince` 沒有值、或距離上一次失敗超過 2 天（中間沒有請求，例如瀏覽器關著，不能算「連續」）就從現在重新起算。距離 `allFailingSince` 滿 7 天就設定 `Settings.dlwatcherAutoPausedAt` 並清空 DLWatcher 佇列。
   - 商品 API 也連不上（多半是自己離線）時，DLWatcher 連不上不算；網域失效或整站轉址（`redirect: 'error'` 會讓 fetch 失敗）時商品 API 照常，所以會算進去並在 7 天後自動暫停。
-  - 404 與處理時自己這邊出錯不算成功也不算失敗（冷門或太新的作品本來就查不到）。popup 顯示暫停提示與「重新開啟」（`resumeDlwatcher`，M3）。
+  - 404 與處理時自己這邊出錯不算成功也不算失敗（冷門或太新的作品本來就查不到）。popup、儀表板、設定頁顯示暫停提示與「重新開啟」（`resumeDlwatcher`，M3）。使用者自己也關掉 DLWatcher 時不顯示：「重新開啟」只清掉自動暫停，不會打開那個開關（v0.33）。
   - 系統通知（M4）：標題「DL_Assistant：DLWatcher 已暫停」，內文「DLWatcher 似乎已停止服務，已改用自己的紀錄。要重新開啟，請到擴充功能的 popup 按「重新開啟」。」。和 `Settings.dlwatcherAutoPausedAt` 同一次寫入 `recentNotifications`（`rules: ['dlwatcherPaused']`、`ids: []`），寫完才送（§4.2）；點擊只關掉通知，不開任何頁面。
 - 臨時查詢（F12、F13）的結果不寫進 `priceLog`。作品以任何方式加入追蹤時，若 `lookupCache` 有這件作品而且未滿 24 小時，就用它寫第一筆 `priceLog` 與快照（條件見 §3.5）；否則照一般流程排進查價佇列。
 - F10 匯出包含 `priceLog`，換電腦或重裝時可以帶走自己的紀錄。
@@ -580,10 +592,10 @@ GET https://www.dlsite.com/home/mypage/coupon/list/ajax
 **同步排程**：background 的 `requestCouponSync(sender)` 處理 `shouldSyncCoupons`，整段在 §4.2 的 Promise 佇列裡執行，步驟如下：
 1. `couponSyncLock` 存在而且還沒過期 → 回覆「不同步」（其他分頁正在同步）。
 2. `pendingManual` 存在、`tabId === sender.tab.id`、還沒過期 → 這次是「立即同步」，略過第 3 步，並把 `pendingManual` 作廢。`pendingManual` 是唯一能略過 6 小時檢查的來源（F14）。
-3. 距離 `couponSync.lastSuccessAt` 不到 6 小時，**或**上次結果不是 `ok` 而且距離 `lastAttemptAt` 不到 1 小時 → 回覆「不同步」。（未登入時 `lastSuccessAt` 不會更新，沒有第二個條件的話，每開一個 DLsite 頁面就會請求一次。）
+3. 距離 `couponSync.lastSuccessAt` 不到 6 小時，**或**上次結果不是 `ok`、或最近一次 token 沒有收到結果（`lastAttemptAt` 晚於 `lastResultAt`），而且距離 `lastAttemptAt` 不到 1 小時 → 回覆「不同步」。（未登入時 `lastSuccessAt` 不會更新，沒有第二個條件的話，每開一個 DLsite 頁面就會請求一次。）
 4. 產生一次性的 `syncToken`（`crypto.randomUUID()`），寫入 `couponSync.lastAttemptAt` 與 `couponSyncLock: { token, tabId: sender.tab.id, documentId: sender.documentId, expiresAt: 現在 + 2 分鐘 }`，回覆 token。這筆紀錄同時就是同步鎖。
 - `couponSyncResult` 必須帶同一個 `token`，而且 `sender.tab.id`、`sender.documentId` 一致才接受，接受後立即刪掉 `couponSyncLock`。沒有經過允許、token 不符、或重複送同一個 token 的結果一律丟棄（不影響現有的鎖），回覆 `badToken`。
-- 拿到 token 之後分頁被關掉、結果一直沒送回時，鎖 2 分鐘後過期。上次結果是 `ok`（或從來沒有結果）的話，之後開的頁面就能再試；上次不是 `ok` 的話照第 3 步等 1 小時（v0.21）。
+- 拿到 token 之後分頁被關掉、結果一直沒送回時，鎖 2 分鐘後過期，但請求可能已經送出，所以照第 3 步等 1 小時才自動再試；急的話可以按「立即同步」（v0.33：原本上次結果是 `ok` 時 2 分鐘後就會再請求一次）。
 - 時鐘往回調時，未來的時間與超過期限長度的鎖都不算數，不會一直擋住同步（v0.21）。
 
 > ⚠️ **不要呼叫 `GET /home/mypage/coupon`**（少了 `/list/ajax`）。這是**領券**端點，實測打開會嘗試發券（這次因為沒有可領的券而顯示「クーポン発行 エラー」）。§3.4 的行為測試會擋住這個網址。
@@ -731,6 +743,7 @@ DL_Assistant/
 │  │  ├─ popup/                 # 優惠摘要、查詢這個作品、立即同步、最近的通知、開啟儀表板
 │  │  ├─ dashboard/             # 儀表板（表格＋走勢圖＋最近的通知）
 │  │  ├─ planner/               # 購買試算頁面
+│  │  ├─ options/               # 設定頁 options.html（F17；目錄名稱是 WXT 產生 options_ui 的約定）
 │  │  └─ lookup/                # 右鍵查史低的小視窗（F13）
 │  ├─ lib/
 │  │  ├─ zod-setup.ts           # 只做 z.config({ jitless: true })；每個進入點的第一個 import（§7.2）
@@ -786,9 +799,10 @@ DL_Assistant/
 │     ├─ WorkImage.tsx          # 作品圖片；唯一可以寫 <img> 的元件（§3.2.2）
 │     ├─ LookupPanel.tsx        # 臨時查史低的結果（popup、lookup.html 共用）
 │     ├─ TwdPrice.tsx           # 台幣參考價（F11）
+│     ├─ SettingToggle.tsx      # 設定的開關與說明（popup、設定頁共用）
 │     └─ ExportButton.tsx       # 匯出下載（blob: 網址的 <a download>，§3.7）
 └─ tests/                       # Vitest 測試；fixtures/ 放去識別化的 API 回應範例
-   ├─ e2e/                      # Chrome 實機驗證（CDP pipe，不用 puppeteer）：verify-m1.ts、verify-m2.ts（假的 DLsite 頁面）、verify-m3.ts（假的商品 API 與 DLWatcher）、verify-m4.ts（通知與 storage 寫入的不可分割性）、verify-m5.ts（儀表板）、verify-m6.ts（徽章與臨時查詢）、verify-m7.ts（優惠券同步）、verify-m8.ts（購買試算）、verify-m9.ts（匯出、台幣參考價、popup 摘要）、check-context-menu.ts（原生右鍵選單，要有桌面的 Windows）、check-dev-csp.ts
+   ├─ e2e/                      # Chrome 實機驗證（CDP pipe，不用 puppeteer）：verify-m1.ts、verify-m2.ts（假的 DLsite 頁面）、verify-m3.ts（假的商品 API 與 DLWatcher）、verify-m4.ts（通知與 storage 寫入的不可分割性）、verify-m5.ts（儀表板）、verify-m6.ts（徽章與臨時查詢）、verify-m7.ts（優惠券同步）、verify-m8.ts（購買試算）、verify-m9.ts（匯出、台幣參考價、popup 摘要）、verify-m10.ts（設定頁）、check-context-menu.ts（原生右鍵選單，要有桌面的 Windows）、check-dev-csp.ts
    └─ lint-fixtures/            # 每一種違規寫法的範例檔與應該擋下它的規則，CI 確認 ESLint 都會報錯（§3.4）
       └─ content/               # content script 專用的 DOM 寫法範例（§3.2.5）
 ```
@@ -810,6 +824,7 @@ DL_Assistant/
 | M7 優惠券同步（✅ 2026-12-25，v0.23 依審查修正；**「和クーポン管理一致」還沒有用真的帳號核對**：DLsite 頁面與優惠券 API 都是 CDP 回應的假資料，回應內容照 §5.4 的欄位表寫，`verify:m7` 在 Chrome 159 上 23/23 通過。真實環境只確認過未登入時的回應。登入後的實際回應、登入但沒有券時的回應、`distribute_targets` 的形狀都沒有驗證，見 verification.md） | content script 呼叫優惠券 API、`requestCouponSync` 與同步鎖、立即同步、到期提醒 | 在任一 DLsite 頁面觸發同步後，擴充功能裡的券和「マイページ → クーポン管理」顯示的一致；`[]`、全部解析失敗、未登入三種情況本機的券都保留；重複送同一個 `syncToken` 被拒絕；連按「立即同步」只發一次請求；未登入時 1 小時內不重試；`pendingManual` 過期後不能略過 6 小時 |
 | M8 購買試算（✅ 2026-12-25，v0.27 依審查修正；`verify:m8` 在 Chrome 159 上 26/26 通過，作品、券、購物車都是假資料；**還沒有用真的帳號的券、也沒有和 DLsite 購物車的金額比對過**，§10.2 的用券規則仍是預設值） | 先確認 WXT 能打包 Web Worker；§12 最佳化演算法、試算頁面、比較表 | 用 10 件作品＋3～5 張券（含一次性券）測試，結果和暴力窮舉一致；1 張可重複使用券配 4 件作品得到 1 單；`k′ > 8` 的反例選到效益最大的券；實測 n = 15、`k′` = 0／4／8 的計算時間並記錄 |
 | M9 匯出、台幣參考價與 popup（✅ 2026-12-25；v0.29 依審查修正；`verify:m9` 在 Chrome 159 上 20/20 通過，追蹤清單、查價紀錄與 API 回應都是假資料，匯出檔真的下載後讀回檢查。真正的 popup 視窗沒有測過，只測過開在分頁裡的 `popup.html`） | F10 匯出（`ExportButton`）、F11 台幣參考價、F9 popup 的優惠摘要與最近的通知 | 匯出檔不含優惠券與設定；`ExportButton` 以外的元件寫 `<a>` 會被 lint 擋下 |
+| M10 設定頁（✅ 2026-12-25；v0.33 依審查修正；`verify:m10` 在 Chrome 159 上 21/21 通過，DLsite 頁面、商品 API 與 DLWatcher 都是 CDP 回應的假資料，不連網。沒有驗證到：Windows 鎖定畫面實際顯示的通知、在 `chrome://extensions` 按「擴充功能選項」、螢幕閱讀器、真正的 popup 視窗） | F17 設定頁、manifest 的 `options_ui` | 每一項設定都改得動而且存得下來；連續改好幾項不會互相蓋掉；改查價週期後 alarm 跟著重建；§3.3 的說明都有寫，而且和實際行為一致 |
 | 第二階段（選做） | Python ＋ GitHub Actions 每日查價，推播到 Discord / Telegram；試算超過 15 件時的近似解；F10 匯入（§3.7 的草案）；「折扣又加深」通知；用 `declarativeNetRequest` 擋下擴充功能發起的領券導覽（§11） | 瀏覽器沒開也收得到通知 |
 
 ---
