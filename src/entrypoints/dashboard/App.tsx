@@ -20,6 +20,7 @@ import { localDate, localMonthDayTime } from '../../lib/dates';
 import { REASON_TEXT, reasonText, send } from '../../lib/ext-client';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
 import { buildTrend, isDlwatcherActive, lastAvailableAt, shouldSuggestWait, summarizeLowest, type Trend } from '../../lib/history';
+import { extPageUrl, openTab } from '../../lib/nav';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
 import { readItems, readRecentNotifications, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
 import { TrendChart } from './TrendChart';
@@ -234,7 +235,16 @@ export function App() {
 
   return (
     <main className="mx-auto max-w-5xl p-4 text-sm text-gray-900">
-      <h1 className="mb-3 text-lg font-bold">DL_Assistant 儀表板</h1>
+      <div className="mb-3 flex items-center justify-between">
+        <h1 className="text-lg font-bold">DL_Assistant 儀表板</h1>
+        <button
+          type="button"
+          className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
+          onClick={() => void openTab(extPageUrl('planner'))}
+        >
+          購買試算
+        </button>
+      </div>
 
       {dbOutdated && <Banner tone="warn">擴充功能已更新，請重新整理這個頁面。</Banner>}
       {lockFailed && <Banner tone="warn">這個 Chrome 版本無法限制網頁程式讀取擴充功能的資料。請更新 Chrome。</Banner>}

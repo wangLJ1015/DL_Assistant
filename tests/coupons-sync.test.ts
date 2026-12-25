@@ -769,12 +769,12 @@ describe('couponExpiring (§6)', () => {
     expect(buildCouponNotice([hit('secret')], true).message).toBe('1 張優惠券 7 天內到期');
   });
 
-  it('clicking opens the dashboard (the coupon list) until the planner exists in M8', async () => {
+  it('clicking opens the planner', async () => {
     await track();
     await sync(okResult([soon]));
     const create = vi.spyOn(fakeBrowser.tabs, 'create').mockResolvedValue({} as never);
     await handleNotificationClick((await readRecentNotifications())[0]!.notificationId);
-    expect(create).toHaveBeenCalledWith({ url: expect.stringMatching(/\/dashboard\.html$/) });
+    expect(create).toHaveBeenCalledWith({ url: expect.stringMatching(/\/planner\.html$/) });
   });
 });
 

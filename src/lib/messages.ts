@@ -60,7 +60,8 @@ export const extMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('untrack'), id: workId }).strict(),
   z.object({ type: z.literal('setPaused'), id: workId, paused: z.boolean() }).strict(),
   z.object({ type: z.literal('setTarget'), id: workId, price: intIn(0, 1_000_000).optional() }).strict(),
-  z.object({ type: z.literal('lookup'), id: workId }).strict(),
+  // fresh：試算頁的「重新查價」。快取的現價超過 10 分鐘就重查（lib/lookup.ts）
+  z.object({ type: z.literal('lookup'), id: workId, fresh: z.literal(true).optional() }).strict(),
   z.object({ type: z.literal('recheck'), ids: z.array(workId).min(1).max(100) }).strict(),
   z.object({ type: z.literal('syncCouponsNow') }).strict(),
   z.object({ type: z.literal('clearCoupons') }).strict(),

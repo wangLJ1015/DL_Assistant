@@ -196,14 +196,14 @@ export async function showNotification(notificationId: string, content: NoticeCo
 
 /**
  * §6.2 點擊通知：單一作品開作品頁（buildWorkUrl）；多件合併開 `dashboard.html?n=<notificationId>`；
- * couponExpiring 開儀表板（券的清單在那裡；M8 有試算頁之後改開 planner.html）。DLWatcher 暫停等沒有對象的通知只關掉。網址都由這裡自己組，不用通知裡的任何文字。
+ * couponExpiring 開試算頁 `planner.html`（看得到券，也能直接算怎麼用）。DLWatcher 暫停等沒有對象的通知只關掉。網址都由這裡自己組，不用通知裡的任何文字。
  */
 export async function handleNotificationClick(notificationId: string): Promise<void> {
   const recent = (await readRecentNotifications()).find((r) => r.notificationId === notificationId);
   await browser.notifications.clear(notificationId).catch(() => undefined);
   if (!recent) return;
   if (recent.couponKeys && recent.couponKeys.length > 0) {
-    await openTab(extPageUrl('dashboard'));
+    await openTab(extPageUrl('planner'));
   } else if (recent.ids.length === 1) {
     const id = recent.ids[0]!;
     const item = (await readItems()).get(id);

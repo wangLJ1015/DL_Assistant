@@ -93,6 +93,8 @@ export const priceSnapshotSchema = z
       .optional(),
     pointRate: z.number().int().min(0).max(100),
     couponFacts: couponFactsSchema,
+    /** 組合折扣活動（bulkbuy_key）：試算不計入，只提示。 */
+    bulkbuyKey: z.string().min(1).max(100).optional(),
     checkedAt: isoSchema,
   })
   .strict();

@@ -346,6 +346,10 @@ exports[`message schemas > are locked by snapshot (adding a message must update 
       {
         "additionalProperties": false,
         "properties": {
+          "fresh": {
+            "const": true,
+            "type": "boolean",
+          },
           "id": {
             "type": "string",
           },
@@ -807,6 +811,11 @@ exports[`message schemas > replies of badgeInfo and lookup are locked by snapsho
             "properties": {
               "available": {
                 "type": "boolean",
+              },
+              "bulkbuyKey": {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string",
               },
               "campaignId": {
                 "maxLength": 100,

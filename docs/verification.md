@@ -17,7 +17,7 @@
 | ~~優惠券頁面~~ | ✅ 已確認：有 JSON API，見 §5.4 |
 | **用券規則**（試算正確性的關鍵） | 見 §10.1 與 §10.2 |
 | ~~作品類型欄位~~ | ✅ 已確認：商品 API 有 `site_id`、`work_type`、`custom_genres` |
-| まとめ買い（組合折扣） | API 的 `bulkbuy_key` 代表有組合折扣活動，v1 試算先不計入，只提示「這幾件有組合折扣」 |
+| まとめ買い（組合折扣） | API 的 `bulkbuy_key` 代表有組合折扣活動，試算不計入，只提示「這幾件有組合折扣」（M8 已實作） |
 
 > 用券規則會先從 DLsite 的說明頁與優惠券頁面上的文字確認，再用購物車實際操作驗證（由你自己操作）。§12 的演算法把這些規則都做成參數，確認後只要改設定，不用改演算法。
 
@@ -56,6 +56,6 @@
 | ~~Resource Timing~~ | ✅ M7（Chrome 159，`verify:m7`）：content script 的優惠券請求**不會**出現在頁面的 `performance.getEntriesByType('resource')`；對照組（同一頁由頁面自己發的 fetch，同樣由 CDP 回應）會出現。頁面改寫過的 `window.fetch`、`message` 事件、`MutationObserver` 也都沒有看到同步 | M7 |
 | ~~`tabs.sendMessage` 的 `sender`~~ | ✅ M7（Chrome 159）：background 送的是 `{ id, url: …/background.js, origin }`，分頁裡的 `popup.html` 送的是 `{ id, url: …/popup.html, origin }`，兩者都沒有 `tab`，不能用 `sender.tab` 分辨（影響見 security.md §3.2.4） | M7 |
 | ~~不回應的分頁~~ | ✅ M7（Chrome 159.0.8154.113，2026-12-25，`verify:m7`）：被凍結的分頁對 `tabs.sendMessage` 不回覆、也不報錯（送出後 4 秒沒有任何結果；審查時等了 340 秒），`tabs.query` 的 `frozen` 會是 `true`（凍結後要等一下才更新）；停在 `alert()` 的分頁同樣不回應，要靠 3 秒逾時才會換下一個。**未確認**：凍結是用 CDP 的 `Page.setWebLifecycleState` 強制的，Chrome 自己多常凍結分頁不知道；`tabs.frozen` 在較舊的 Chrome 沒有，那時只靠逾時 | M7 |
-| WXT worker | 能否正確打包 Web Worker（不行就用 §12.2 的備案） | M8 |
+| ~~WXT worker~~ | ✅ M8（WXT 0.21、Chrome 159，2026-12-25）：`new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })` 打包成獨立的 `assets/worker-*.js`，在擴充功能頁面、現在的 CSP 下可以執行（`verify:m8`）。另外看到：頁面裡的程式用 `blob:` 網址建立 worker 也沒有被 `script-src 'self'` 擋下；程式沒有用到，這也要先能在頁面裡執行程式才做得到 | M8 |
 | `declarativeNetRequest` | 擴充功能發起的導覽（`location.href`、`tabs.create`）的 `initiator` 是什麼，能否只擋擴充功能自己對 `/home/mypage/coupon` 的導覽，而不影響你自己手動開啟 | 第二階段 |
 | ~~CDP 附加 service worker（實機驗證工具）~~ | ✅（Chrome 158.0.8127.37 headless，2026-11-24，探測腳本 5 次）：`Extensions.loadUnpacked` 回傳時，擴充功能的 service worker target 可能還沒出現（約 30～50 毫秒後才有 `Target.targetCreated`）；附加後第一次 `Runtime.evaluate` 每次都是 `ReferenceError: chrome is not defined`，約 50～100 毫秒後才有 `chrome.storage`。附加中的 service worker 被 `ServiceWorker.stopAllWorkers` 停止時，target 從 `Target.getTargets` 消失，但**沒有** `Target.targetDestroyed`，也沒有 `Target.detachedFromTarget`；送到那個 session 的指令（已送出的和之後送的）一直沒有回應，也沒有錯誤。`verify:*` 偶爾沒有輸出、一直不結束，最可能就是這個原因（附加的 service worker 在指令進行中被停止或替換）。因此 `tests/e2e/cdp.ts` 改成：每個指令都有逾時（預設 60 秒，可用 `CDP_TIMEOUT_MS` 調整）；送到 session 的指令等超過 3 秒，就用 `Target.getTargets` 確認 target 還在；`attachServiceWorker()` 重試到 `chrome.storage.local` 可以用才回傳；每支腳本有整體時間上限（`VERIFY_TIMEOUT_MS`）。**未確認**：原本那兩次卡住都沒有重現（m2 舊版連跑 10 次、新版 11 次，m1、m3、m4 新版各 3～6 次，全部通過），所以 m1 卡在哪一個指令、m2 為什麼完全沒有輸出，都還不確定 | 實機驗證工具 |

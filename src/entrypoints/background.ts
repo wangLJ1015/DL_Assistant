@@ -27,7 +27,7 @@ async function handleExt(msg: ExtMessage): Promise<Reply> {
       return setTarget(msg.id, msg.price);
     case 'lookup':
       if (!(await takeRate('lookupExt'))) return { ok: false, reason: 'rateLimited' };
-      return lookupWork(msg.id);
+      return lookupWork(msg.id, { fresh: msg.fresh === true });
     case 'recheck':
       // §3.2.4：放進 productInfo 佇列（照樣套用間隔與退避），同一件作品 10 分鐘內只重新查價一次。
       return recheck(msg.ids);
