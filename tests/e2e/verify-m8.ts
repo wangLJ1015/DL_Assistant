@@ -128,6 +128,9 @@ async function main() {
       }
       if (e.method === 'Runtime.consoleAPICalled' && e.params.type === 'error')
         pageErrors.push(JSON.stringify(e.params.args).slice(0, 300));
+      // CSP 違規只出現在 Log，不是例外也不是 console.error（M9 審查）
+      const entry = e.method === 'Log.entryAdded' ? (e.params.entry as { source: string; text: string }) : undefined;
+      if (entry?.source === 'security') pageErrors.push(entry.text);
       if (e.method !== 'Fetch.requestPaused') return;
       const { url } = e.params.request as { url: string };
       const u = new URL(url);
@@ -172,6 +175,7 @@ async function main() {
       const { sessionId } = (await cdp.send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string };
       await intercept(sessionId);
       await cdp.send('Runtime.enable', {}, sessionId);
+      await cdp.send('Log.enable', {}, sessionId);
       await cdp.send('Page.navigate', { url }, sessionId);
       return sessionId;
     };

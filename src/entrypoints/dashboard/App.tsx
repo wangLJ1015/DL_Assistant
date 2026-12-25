@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
 import { CouponPanel } from '../../components/CouponPanel';
+import { ExportButton } from '../../components/ExportButton';
+import { TwdPrice } from '../../components/TwdPrice';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import type { ExtMessage } from '../../lib/messages';
@@ -20,6 +22,7 @@ import { localDate, localMonthDayTime } from '../../lib/dates';
 import { REASON_TEXT, reasonText, send } from '../../lib/ext-client';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
 import { buildTrend, isDlwatcherActive, lastAvailableAt, shouldSuggestWait, summarizeLowest, type Trend } from '../../lib/history';
+import { hasOtherPrice } from '../../lib/deals';
 import { extPageUrl, openTab } from '../../lib/nav';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
 import { readItems, readRecentNotifications, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
@@ -237,13 +240,16 @@ export function App() {
     <main className="mx-auto max-w-5xl p-4 text-sm text-gray-900">
       <div className="mb-3 flex items-center justify-between">
         <h1 className="text-lg font-bold">DL_Assistant 儀表板</h1>
-        <button
-          type="button"
-          className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
-          onClick={() => void openTab(extPageUrl('planner'))}
-        >
-          購買試算
-        </button>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
+            onClick={() => void openTab(extPageUrl('planner'))}
+          >
+            購買試算
+          </button>
+          <ExportButton />
+        </div>
       </div>
 
       {dbOutdated && <Banner tone="warn">擴充功能已更新，請重新整理這個頁面。</Banner>}
@@ -387,7 +393,12 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
     if (!snap?.available || !best) return '—';
     const d = snap.price - best.price;
     if (d < 0) return <span className="text-red-600">創新低 ¥{(-d).toLocaleString('ja-JP')}</span>;
-    if (d === 0) return <span className="text-red-600">與史低同價</span>;
+    if (d === 0) {
+      if (low.dlwatcher) return <span className="text-red-600">與史低同價</span>;
+      // 只有自己的紀錄：不說「史低」，而且要有別的價格可以比（v0.30）
+      if (hasOtherPrice(snap, log)) return <span className="text-red-600">追蹤以來最低</span>;
+      return <span title="只有自己的紀錄，而且還沒有別的價格可以比">—</span>;
+    }
     return `+${yen(d)}`;
   })();
 
@@ -413,7 +424,10 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
         </td>
         <td className="p-2">
           {snap?.available ? (
-            <span className={onSale ? 'font-bold text-red-600' : 'font-bold'}>{yen(snap.price)}</span>
+            <>
+              <span className={onSale ? 'font-bold text-red-600' : 'font-bold'}>{yen(snap.price)}</span>
+              <TwdPrice snapshot={snap} className="block text-xs whitespace-nowrap text-gray-500" />
+            </>
           ) : snap ? (
             <span className="text-gray-500">查不到（上次 {yen(snap.price)}）</span>
           ) : misses > 0 ? (
@@ -425,7 +439,9 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
         <td className="p-2 text-gray-600">{snap && onSale ? <s>{yen(snap.officialPrice)}</s> : snap ? yen(snap.officialPrice) : '—'}</td>
         <td className="p-2">{onSale && snap ? <span className="text-red-600">{snap.discountRate}% OFF</span> : '—'}</td>
         <td className="p-2">{best ? <span className="font-medium">{yen(best.price)}</span> : <span className="text-gray-500">—</span>}</td>
-        <td className="p-2 whitespace-nowrap">{distance}</td>
+        <td className="p-2 whitespace-nowrap" data-testid="distance">
+          {distance}
+        </td>
         <td className="p-2 text-gray-600" data-testid="discount-end">
           {snap ? discountEndText(snap, nowMs) : '—'}
         </td>

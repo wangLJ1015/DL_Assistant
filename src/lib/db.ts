@@ -163,15 +163,21 @@ export async function readPriceLogs(ids: readonly string[]): Promise<Map<string,
 
 /** 全部作品的查價紀錄（擴充功能頁面用），每件依 `at` 由舊到新。 */
 export async function readAllPriceLogs(): Promise<Map<string, PriceLogEntry[]>> {
+  return (await readPriceLogsForExport()).logs;
+}
+
+/** 匯出用（§3.7）：和 readAllPriceLogs() 相同，另外回報有幾筆讀不出來。 */
+export async function readPriceLogsForExport(): Promise<{ logs: Map<string, PriceLogEntry[]>; unreadable: number }> {
   const db = await openDb();
   const all: unknown[] = await req(db.transaction(PRICE_LOG).objectStore(PRICE_LOG).getAll());
-  const out = new Map<string, PriceLogEntry[]>();
-  for (const e of validEntries(all)) {
-    const list = out.get(e.id);
+  const valid = validEntries(all);
+  const logs = new Map<string, PriceLogEntry[]>();
+  for (const e of valid) {
+    const list = logs.get(e.id);
     if (list) list.push(e);
-    else out.set(e.id, [e]);
+    else logs.set(e.id, [e]);
   }
-  return out;
+  return { logs, unreadable: all.length - valid.length };
 }
 
 /**

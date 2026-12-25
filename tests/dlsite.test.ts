@@ -170,6 +170,7 @@ describe('toSnapshot', () => {
       discountEnd: '2026-11-26T04:59:00.000Z',
       campaignId: 't825ai',
       bulkbuyKey: 'set20261120anniv65',
+      priceTwd: 288,
       pointRate: 6,
       couponFacts: { siteId: 'home', workType: 'SOU', customGenres: expect.any(Array), noReduction: false },
       checkedAt: '2026-11-23T06:00:00.000Z',
@@ -185,6 +186,26 @@ describe('toSnapshot', () => {
       expect(toSnapshot(r.found.get('RJ01014447')!, undefined, '2026-11-23T06:00:00.000Z')).not.toHaveProperty('bulkbuyKey');
     },
   );
+
+  it.each([[null], [undefined], ['288'], [{}], [{ zh_TW: '288' }], [{ zh_TW: -1 }], [{ zh_TW: null }], [{ zh_TW: 1e9 }], [[288]]])(
+    'an unusable locale_price (%j) is ignored, not an error (F11)',
+    (value) => {
+      const r = parseProductInfoResponse(JSON.stringify({ RJ01014447: { ...(realEntry as object), locale_price: value } }), ['RJ01014447']);
+      if (!r.ok) throw new Error(r.reason);
+      expect(r.invalid).toEqual([]);
+      expect(toSnapshot(r.found.get('RJ01014447')!, undefined, '2026-11-23T06:00:00.000Z')).not.toHaveProperty('priceTwd');
+    },
+  );
+
+  it('rounds the TWD reference price and keeps it with the previous price when the work is gone', () => {
+    const r = parseProductInfoResponse(JSON.stringify({ RJ01014447: { ...(realEntry as object), locale_price: { zh_TW: 287.6 } } }), [
+      'RJ01014447',
+    ]);
+    if (!r.ok) throw new Error(r.reason);
+    const s = toSnapshot(r.found.get('RJ01014447')!, undefined, '2026-11-23T06:00:00.000Z')!;
+    expect(s.priceTwd).toBe(288);
+    expect(unavailableSnapshot(s, '2026-11-23T12:00:00.000Z')).toMatchObject({ available: false, price: s.price, priceTwd: 288 });
+  });
 
   it('sold out keeps previous prices; without previous data writes nothing (§5.3)', () => {
     const soldOut = { ...info, entry: { ...info.entry, is_sold_out: true, price: 1 } };

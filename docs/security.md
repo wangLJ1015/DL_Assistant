@@ -179,8 +179,8 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 - 這條規則用四層防線**降低機率**。四層都只檢查我們自己的原始碼，以及打包結果裡完整出現的字串；CSP 管不到導覽，所以**相依套件被植入惡意版本時仍能導覽到任何網址**（列在 §11 風險表）：
   1. **型別**：`lib/nav.ts` 匯出品牌型別 `type DlsiteNavUrl = string & { readonly __brand: 'DlsiteNavUrl' }`，只有 `buildWorkUrl()` 與 `nav.ts` 的常數能產生這個型別。`nav.ts` 的 `openTab(url: DlsiteNavUrl | ExtPageUrl)` 與 `openPopupWindow(...)` 是開分頁與視窗的唯一函式（`ExtPageUrl` 只能由 `chrome.runtime.getURL()` 組出的擴充功能頁面網址產生）。
   2. **元件**：擴充功能頁面一律用 `components/WorkLink.tsx`（參數是 `site`、`id`）與 `components/NavLink.tsx`（參數是 `nav.ts` 的常數名稱）產生連結，匯出下載用 `components/ExportButton.tsx`（§3.7）。只有這三個元件檔案例外：
-     - `react/forbid-elements` 禁止 `<a>`、`<area>`、`<form>`、`<meta>`、`<link>`、`<base>`、`<iframe>`、`<object>`、`<embed>`（`<meta http-equiv="refresh">` 以程式插入時也會導覽，CSP 擋不住）。三個連結元件可以寫 `<a>`，但不能寫 `<img>`；`WorkImage` 可以寫 `<img>`，但不能寫連結（§3.2.2）。
-     - `react/forbid-dom-props` 禁止 `href`、`action`、`formAction`、`httpEquiv`、`xlinkHref`、`ping`。
+     - `react/forbid-elements` 禁止 `<a>`、`<area>`、`<form>`、`<meta>`、`<link>`、`<base>`、`<iframe>`、`<object>`、`<embed>`（`<meta http-equiv="refresh">` 以程式插入時也會導覽，CSP 擋不住）。三個連結元件只放行 `<a>`，其他導覽元素與 `<img>` 照樣禁止（v0.29）；`WorkImage` 可以寫 `<img>`，但不能寫連結（§3.2.2）。
+     - `react/forbid-dom-props` 禁止 `href`、`action`、`formAction`、`httpEquiv`、`xlinkHref`、`ping`；三個連結元件只放行 `href`（v0.29）。ESLint 檢查不了 `href` 的內容：來源只能是 `buildWorkUrl()`、`nav.ts` 常數或 `createObjectURL()`，靠這三個檔案自己遵守，改動時要人工看。
      - `react/jsx-props-no-spreading`（`html: 'enforce'`、`custom: 'ignore'`）禁止在 DOM 元素上展開 props（`forbid-dom-props` 看不到 `{...props}`）。
      - `no-restricted-imports` 禁止 import `react/jsx-runtime`、`react/jsx-dev-runtime`（直接呼叫 `jsx('a', { href })` 不會被 `forbid-elements` 認出）。
   3. **語法規則**（`no-restricted-syntax`，只有 `nav.ts` 例外）：

@@ -2,6 +2,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { SyncStatus, useCoupons, type CouponData } from '../../components/CouponPanel';
 import { NavLink } from '../../components/NavLink';
+import { TwdPrice } from '../../components/TwdPrice';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import { COUPON_EXPIRING_WITHIN_MS } from '../../lib/coupons/expiring';
@@ -439,6 +440,8 @@ function PriceLine({ view, nowMs, loading, error }: { view: WorkView; nowMs: num
   const onSale = isOnSale(s, nowMs);
   const { best, dlwatcher, own } = view.lowest;
   const stale = nowMs - isoToMs(s.checkedAt) > PRICE_STALE_MS;
+  // 只有自己的紀錄時不說「就是史低」，沒有別的價格可以比時也不說最低（v0.31，和儀表板同一個判斷）
+  const atLowest = dlwatcher ? '現價就是史低' : view.comparable ? '現價是追蹤以來最低' : '還沒有別的價格可以比';
   return (
     <p className="text-xs text-gray-600" data-testid="work-price">
       <span className={`text-sm font-bold ${onSale ? 'text-red-600' : 'text-gray-900'}`}>{yen(s.price)}</span>
@@ -448,11 +451,12 @@ function PriceLine({ view, nowMs, loading, error }: { view: WorkView; nowMs: num
           {s.discountEnd && `，${localMonthDayTime(s.discountEnd)} 截止`}
         </span>
       )}
+      <TwdPrice snapshot={s} className="ml-1 text-gray-500" />
       <span className="ml-3" data-testid="work-lowest">
         {best === undefined
           ? '還沒有史低資料'
           : `史低 ${yen(best.price)}（${best.source === 'dlwatcher' ? 'DLWatcher' : `自 ${localDate(own!.since)} 開始追蹤以來`}）${
-              s.price > best.price ? `，現價高 ${yen(s.price - best.price)}` : '，現價就是史低'
+              s.price > best.price ? `，現價高 ${yen(s.price - best.price)}` : `，${atLowest}`
             }`}
         {dlwatcher?.divergent && '，DLWatcher 資料與自己的紀錄差異很大'}
       </span>

@@ -95,6 +95,8 @@ export const priceSnapshotSchema = z
     couponFacts: couponFactsSchema,
     /** 組合折扣活動（bulkbuy_key）：試算不計入，只提示。 */
     bulkbuyKey: z.string().min(1).max(100).optional(),
+    /** 台幣參考價（locale_price.zh_TW），對應同一次查到的 price（F11）。 */
+    priceTwd: price.optional(),
     checkedAt: isoSchema,
   })
   .strict();

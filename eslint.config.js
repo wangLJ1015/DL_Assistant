@@ -246,10 +246,13 @@ const CONTENT_ENTRY_IMPORT_REGEX = `^${CONTENT_IMPORT_BASE}`;
 const CONTENT_ENTRY = 'src/entrypoints/dlsite-content.ts';
 const CONTENT_FILES = [CONTENT_ENTRY, 'src/content/**/*.ts'];
 /** §3.4 第 2 層：連結與會導覽的元素只能寫在 LINK_COMPONENTS 裡。 */
+const LINK_MESSAGE = '§3.4：連結只能用 WorkLink／NavLink／ExportButton';
 const FORBIDDEN_LINK_ELEMENTS = ['a', 'area', 'form', 'meta', 'link', 'base', 'iframe', 'object', 'embed'].map((element) => ({
   element,
-  message: '§3.4：連結只能用 WorkLink／NavLink／ExportButton',
+  message: LINK_MESSAGE,
 }));
+const forbidDomProps = (names) => ['error', { forbid: names.map((propName) => ({ propName, message: '§3.4：禁止這個屬性' })) }];
+const OTHER_LINK_PROPS = ['action', 'formAction', 'httpEquiv', 'xlinkHref', 'ping'];
 /** §3.2.2：會載入外部資源的元素。作品圖片只能用 WorkImage（src 經過 normalizeImageUrl）。 */
 const FORBIDDEN_IMAGE_ELEMENTS = ['img', 'picture', 'source', 'video', 'audio', 'image'].map((element) => ({
   element,
@@ -283,15 +286,7 @@ export default tseslint.config(
       'react/no-danger': 'error',
       // §3.4 第 2 層
       'react/forbid-elements': ['error', { forbid: [...FORBIDDEN_LINK_ELEMENTS, ...FORBIDDEN_IMAGE_ELEMENTS] }],
-      'react/forbid-dom-props': [
-        'error',
-        {
-          forbid: ['href', 'action', 'formAction', 'httpEquiv', 'xlinkHref', 'ping'].map((propName) => ({
-            propName,
-            message: '§3.4：禁止這個屬性',
-          })),
-        },
-      ],
+      'react/forbid-dom-props': forbidDomProps(['href', ...OTHER_LINK_PROPS]),
       'react/jsx-props-no-spreading': ['error', { html: 'enforce', custom: 'ignore' }],
       'no-restricted-imports': ['error', { paths: JSX_RUNTIME_PATHS }],
       // §3.4 第 3 層、§5.5、§3.2.3、§3.2.4
@@ -300,10 +295,16 @@ export default tseslint.config(
       'no-restricted-properties': ['error', ...NET_PROPS, ...DATE_PROPS],
     },
   },
-  // 可以寫 <a href> 的三個元件（§3.4 第 2 層）；它們也不能寫 <img>
+  // 可以寫 <a href> 的三個元件（§3.4 第 2 層）：只放行 <a> 與 href，其他會導覽的元素、屬性與 <img> 照樣禁止
   {
     files: LINK_COMPONENTS,
-    rules: { 'react/forbid-elements': ['error', { forbid: FORBIDDEN_IMAGE_ELEMENTS }], 'react/forbid-dom-props': 'off' },
+    rules: {
+      'react/forbid-elements': [
+        'error',
+        { forbid: [...FORBIDDEN_LINK_ELEMENTS.filter((f) => f.element !== 'a'), ...FORBIDDEN_IMAGE_ELEMENTS] },
+      ],
+      'react/forbid-dom-props': forbidDomProps(OTHER_LINK_PROPS),
+    },
   },
   // 唯一可以寫 <img> 的元件（§3.2.2：src 一律經過 normalizeImageUrl）
   {
