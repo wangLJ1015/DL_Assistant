@@ -1,8 +1,9 @@
 // §6.2 通知內容與點擊（background 專用）。文字的組成是純函式，單元測試直接呼叫。
 import { browser } from 'wxt/browser';
+import { couponUsageParts, couponUsageText } from './coupons/status';
 import { localMonthDayTime } from './dates';
 import { buildWorkUrl } from './ids';
-import type { NoticeKind, PriceSnapshot, RecentNotification, WorkRule } from './models';
+import type { Coupon, NoticeKind, PriceSnapshot, RecentNotification, WorkRule } from './models';
 import { extPageUrl, openTab } from './nav';
 import { readItems, readRecentNotifications } from './storage';
 
@@ -104,6 +105,43 @@ export function buildWorkNotice(works: readonly NoticeWork[], hideTitles: boolea
   return { title, message: lines.join('\n'), rules };
 }
 
+/** 券的折扣：「30% OFF」「¥400 折抵」；不認得的折扣方式是「折扣不明」。 */
+export function couponValueText(c: Pick<Coupon, 'kind' | 'value'>): string {
+  if (c.kind === 'rate') return `${c.value}% OFF`;
+  return c.kind === 'price' ? `${formatYen(c.value)} 折抵` : '折扣不明';
+}
+
+/** §6 `couponExpiring`：7 天內到期、用得到的券。`hideTitles` 時券名也不顯示。 */
+export function buildCouponNotice(
+  hits: readonly { coupon: Coupon; workCount: number; uncertain: boolean; reserved: boolean }[],
+  hideTitles: boolean,
+): NoticeContent {
+  const rules: NoticeKind[] = ['couponExpiring'];
+  const title = `DL_Assistant：${NOTICE_LABELS.couponExpiring}`;
+  const summary = `${hits.length} 張優惠券 7 天內到期`;
+  if (hideTitles) return { title, message: summary, rules };
+  const nameOf = (c: Coupon) => sanitizeForNotification(c.name) || couponValueText(c);
+  if (hits.length === 1) {
+    const { coupon, workCount, uncertain, reserved } = hits[0]!;
+    const lines = [
+      nameOf(coupon),
+      `${couponValueText(coupon)}，到期 ${localMonthDayTime(coupon.expiresAt)}`,
+      uncertain ? `${workCount} 件追蹤作品可能適用（特價中能不能用不明，請看使用條件）` : `${workCount} 件追蹤作品適用`,
+    ];
+    const usage = couponUsageText(coupon);
+    if (usage) lines.push(usage);
+    if (reserved) lines.push('你設定為留著不用');
+    return { title, message: lines.join('\n'), rules };
+  }
+  const lines = [summary];
+  for (const { coupon, uncertain, reserved } of hits.slice(0, LISTED_WORKS)) {
+    const notes = [...(reserved ? ['你設定為留著不用'] : []), ...(uncertain ? ['特價中能不能用不明'] : []), ...couponUsageParts(coupon)];
+    lines.push(`・${nameOf(coupon)} ${localMonthDayTime(coupon.expiresAt)}${notes.length > 0 ? `（${notes.join('，')}）` : ''}`);
+  }
+  if (hits.length > LISTED_WORKS) lines.push(`…還有 ${hits.length - LISTED_WORKS} 張`);
+  return { title, message: lines.join('\n'), rules };
+}
+
 export const DLWATCHER_PAUSED_NOTICE: NoticeContent = {
   title: `DL_Assistant：${NOTICE_LABELS.dlwatcherPaused}`,
   message: 'DLWatcher 似乎已停止服務，已改用自己的紀錄。要重新開啟，請到擴充功能的 popup 按「重新開啟」。',
@@ -158,14 +196,14 @@ export async function showNotification(notificationId: string, content: NoticeCo
 
 /**
  * §6.2 點擊通知：單一作品開作品頁（buildWorkUrl）；多件合併開 `dashboard.html?n=<notificationId>`；
- * couponExpiring 開試算頁。DLWatcher 暫停等沒有對象的通知只關掉。網址都由這裡自己組，不用通知裡的任何文字。
+ * couponExpiring 開儀表板（券的清單在那裡；M8 有試算頁之後改開 planner.html）。DLWatcher 暫停等沒有對象的通知只關掉。網址都由這裡自己組，不用通知裡的任何文字。
  */
 export async function handleNotificationClick(notificationId: string): Promise<void> {
   const recent = (await readRecentNotifications()).find((r) => r.notificationId === notificationId);
   await browser.notifications.clear(notificationId).catch(() => undefined);
   if (!recent) return;
   if (recent.couponKeys && recent.couponKeys.length > 0) {
-    await openTab(extPageUrl('planner'));
+    await openTab(extPageUrl('dashboard'));
   } else if (recent.ids.length === 1) {
     const id = recent.ids[0]!;
     const item = (await readItems()).get(id);

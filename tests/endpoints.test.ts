@@ -131,6 +131,18 @@ describe('apiGet', () => {
     await expect(apiGet('couponList', {})).rejects.toThrow();
   });
 
+  it('a page cannot break the environment check by clobbering ServiceWorkerGlobalScope (M7)', async () => {
+    const f = okFetch();
+    vi.stubGlobal('fetch', f);
+    // <form id="ServiceWorkerGlobalScope">：不是函式，instanceof 會丟例外
+    vi.stubGlobal('ServiceWorkerGlobalScope', {});
+    vi.stubGlobal('location', { origin: 'https://www.dlsite.com', protocol: 'https:' });
+    __setRuntimeEnvForTest(null);
+    expect(await apiGet('couponList', {})).toMatchObject({ ok: true });
+    await expect(apiGet('dlwatcher', { id: 'RJ01014447' })).rejects.toThrow('service worker');
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
   it('dlwatcher only runs in the service worker and validates the id', async () => {
     vi.stubGlobal('fetch', okFetch());
     __setRuntimeEnvForTest(() => PAGE_ENV);

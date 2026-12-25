@@ -12,7 +12,7 @@ DLsite 頁面是已登入的狀態，DLWatcher 是第三方網站，優惠券說
 - 外部資料只用 `textContent` 或 React 的預設跳脫顯示。
 - 禁止把任何外部字串指派給**屬於目前文件的元素**的 `innerHTML`、`outerHTML`、`insertAdjacentHTML`，**即使元素還沒插入頁面**（在 content script 裡，`<img onerror>` 會在 DLsite 頁面執行）。也禁止 `document.write`、`Range.createContextualFragment`、`dangerouslySetInnerHTML`。
 - 含 HTML 的欄位（`condition_info`）只在 content script 用 `new DOMParser().parseFromString(html, 'text/html')` 解析（`DOMParser` 產生的是惰性文件，不執行腳本、不載入圖片），先移除 `script, style, template, noscript, iframe, object` 元素，再取 `doc.body.textContent`，空白正規化、截斷到 2,000 字後存成 `conditionText`。**原始 HTML 不儲存、不傳給 background。** Service worker 沒有 `DOMParser`，這一步不能搬到 background。
-- `lib/text.ts` 的 `htmlToText()` 是唯一使用 `DOMParser` 的地方，回傳型別是 `string`。解析出的節點不能 `append`、`importNode`、`adoptNode` 到任何文件（節點一進入活的文件，`<img onerror>` 就會執行），只能讀 `textContent`。
+- `lib/text.ts` 的 `htmlToText()` 是唯一使用 `DOMParser` 的地方，回傳型別是 `string`。解析出的節點不能 `append`、`importNode`、`adoptNode` 到任何文件（節點一進入活的文件，`<img onerror>` 就會執行），只能讀 `textContent`。`textContent` 會把相鄰段落的文字黏在一起，所以解析前先在 `<br>`、`</p>` 等標籤前補一個空白。以上由 ESLint 強制（v0.21）：`DOMParser` 只能出現在 `lib/text.ts`，`lib/text.ts` 裡不能插入節點、不能讀寫 `innerHTML`。v0.23（M7 審查）：`DOMParser` 改由 `no-restricted-globals` 擋（原本 `const P = DOMParser; new P()` 可以繞過），所有檔案（包含 `lib/text.ts`）另外禁止 `parseHTML`、`parseHTMLUnsafe`、`setHTML`、`setHTMLUnsafe`、`createContextualFragment`、`createHTMLDocument`，用解構或 `['…']` 取用也算。
 - v1 不保留說明裡的 `<a href>` 連結，只顯示文字。
 - Chart.js 只用內建的 canvas tooltip；要自訂 tooltip 就用 React 元件渲染，不用 `innerHTML`。
 - ESLint 加上 `eslint-plugin-no-unsanitized` 與 `react/no-danger`，CI 失敗就不能合併。
@@ -52,15 +52,16 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 |---|---|---|
 | content script → background | `sender.id === chrome.runtime.id`、`sender.origin === 'https://www.dlsite.com'`、`sender.frameId === 0`、`sender.tab !== undefined`；`sender.documentLifecycle` 有值時必須是 `'active'` | `cartClicked {id}`、`cartSnapshot {ids}`、`track {id}`、`badgeInfo {id}`（只回本機資料，不發請求；同一個 `documentId` 只回一次）、`lookup {id}`（只在點擊後送）、`openPage {page: 'dashboard' 或 'lookup', id?}`、`shouldSyncCoupons`、`couponSyncResult {token, result}` |
 | 擴充功能頁面 → background | `sender.id === chrome.runtime.id`、`sender.origin === EXT_ORIGIN`、`sender.url` 以 `chrome.runtime.getURL('')` 開頭；`EXT_ORIGIN = \`chrome-extension://${chrome.runtime.id}\`` | `track {id, from: 'manual' 或 'lookup'}`（content script 送的 `track` 一律記成 `source: 'page'`，來源由 background 依 sender 決定）、`untrack {id}`、`setPaused {id, paused}`、`setTarget {id, price?}`、`lookup {id}`、`recheck {ids}`（1～100 件）、`syncCouponsNow`、`clearCoupons`、`setCouponReserved {key, reserved}`、`setSettings {partial}`、`resumeDlwatcher` |
-| background → content script | content script 的 `onMessage` 只接受 `sender.id === chrome.runtime.id` 而且**沒有** `sender.tab` 的訊息 | `syncNow` |
+| background → content script | content script 的 `onMessage` 只接受 `sender.id === chrome.runtime.id` 而且**沒有** `sender.tab` 的訊息（檢查寫在 `src/content/sync-now.ts`） | `syncNow` |
 
+- `syncNow` 的檢查分不出 background 和擴充功能頁面：Chrome 159 實測，擴充功能頁面用 `tabs.sendMessage` 送給 content script 的訊息同樣沒有 `sender.tab`。一般網頁與 content script 都呼叫不到 `tabs.sendMessage`；而且 `syncNow` 只會讓 content script 再問一次，能不能略過 6 小時只看 background 自己記下的 `pendingManual`（§5.4）。所以不影響安全（v0.21）。
 - 匯出是讀取：擴充功能頁面直接讀 storage 組成檔案，不經過訊息。
 - **訊息參數的驗證**（每種訊息都有 `.strict()` 的 zod schema）：
   - `setSettings {partial}` 只接受使用者可編輯的欄位：`checkIntervalHours`（1～24 的整數）、`dlwatcherEnabled`、`usePointPaymentMethod`、`treatUnknownDiscountedAsUsable`、`hideTitlesInNotifications`、`showBadge`、`rules`（5 個布林，也是 strict）。`dlwatcherAutoPausedAt` 只由 background 與 `resumeDlwatcher` 改，`reservedCouponKeys` 只由 `setCouponReserved` 改。改 `checkIntervalHours` 時重建 alarm。
   - `setTarget {id, price?}`：`id` 必須在追蹤清單裡，`price` 用 `intIn(0, 1_000_000)`。
   - `setCouponReserved {key, reserved}`：`key` 必須是目前 `coupons` 裡的 key，長度 ≤ 300。
   - `recheck {ids}`：`ids` 都必須在追蹤清單裡，否則回 `{ ok: false, reason: 'notTracked' }`；有暫停中的作品回 `'paused'`。全部都在 10 分鐘冷卻內時回 `'cooldown'`；這次排不到（商品 API 在退避、這次喚醒的時間用完）時回 `'backoff'` 或 `'queued'`，作品留在佇列稍後自動查價，冷卻還回去（沒有送出請求就不算用掉）。
-- **回覆的形狀**（`badgeInfo`、`lookup` 的回覆在 `lib/messages.ts` 寫成 zod schema，和請求一樣用快照測試鎖住，單元測試也用它們檢查實際的回覆；`couponSyncResult.result` 是請求的一部分。`ShouldSyncReply` 在 M7 實作時補上）：
+- **回覆的形狀**（`badgeInfo`、`lookup` 的回覆在 `lib/messages.ts` 寫成 zod schema，和請求一樣用快照測試鎖住，單元測試也用它們檢查實際的回覆；`couponSyncResult.result` 是請求的一部分。`ShouldSyncReply` 也一樣，v0.21）：
   ```ts
   // content script → background 的 couponSyncResult.result
   type CouponSyncResult =
@@ -112,7 +113,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 - content script 的進入點是 `src/entrypoints/dlsite-content.ts`，用 WXT 的 `defineUnlistedScript` 打包，`content_scripts` 由 `wxt.config.ts` 自己寫進 manifest。**不用** WXT 的 `defineContentScript`：它的 `ContentScriptContext` 會對頁面 `document` 派送 `CustomEvent`、呼叫 `window.postMessage(..., '*')`（事件名稱含擴充功能 ID），並監聽頁面上的同名事件。頁面腳本因此能得知擴充功能 ID，也能派送假事件讓 content script 自我停用（M1 從打包結果確認）。`check-manifest` 確認 content script 打包檔不含 `postMessage`、`CustomEvent`、`dispatchEvent`、`addEventListener('message')`。
 - `dlsite-content.ts` 不使用 React、Tailwind、Chart.js。徽章與按鈕用原生 DOM（`createElement`＋`textContent`）建立。
 - 注入的 UI 由 content script 自己 `attachShadow({ mode: 'closed' })`，不依賴 WXT 的 `createShadowRootUi`。樣式寫成一段字串放進 shadow root 的 `<style>`（不含 `url()`、`@import`），不 import CSS 檔，所以不需要 `web_accessible_resources`，content script 裡也沒有載入 CSS 的網路請求（WXT 的 `createShadowRootUi` 會透過網路載入 CSS）。
-- content script 可以 import 的模組用 ESLint `no-restricted-imports` 列白名單：`lib/ids.ts`、`lib/text.ts`、`lib/selectors.ts`、`lib/messages.ts`、`lib/zod-setup.ts`、`lib/api/endpoints.ts`（content script 只用 `couponList`，其他端點有呼叫環境檢查）、`lib/coupons/parse.ts`、`lib/dates.ts`、`lib/schema.ts`（`intIn` 等 zod 工具，`coupons/parse.ts` 也要用）、`lib/badge-style.ts`（注入徽章的樣式字串）、`src/content/` 底下的 UI 檔案、zod、`wxt/utils/define-unlisted-script`。新增項目要改規格。（v0.8 加入 `schema.ts`、`badge-style.ts`：v0.7 的清單漏了它們。）（v0.10 曾加入 `wxt/browser`，v0.11 移除，理由見下一條。）
+- content script 可以 import 的模組用 ESLint `no-restricted-imports` 列白名單：`lib/ids.ts`、`lib/text.ts`、`lib/selectors.ts`、`lib/messages.ts`、`lib/zod-setup.ts`、`lib/api/endpoints.ts`（content script 只用 `couponList`，其他端點有呼叫環境檢查）、`lib/coupons/parse.ts`、`lib/dates.ts`、`lib/schema.ts`（`intIn` 等 zod 工具，`coupons/parse.ts` 也要用）、`lib/badge-style.ts`（注入徽章的樣式字串）、`src/content/` 底下的 UI 檔案、zod、`wxt/utils/define-unlisted-script`。新增項目要改規格。（v0.8 加入 `schema.ts`、`badge-style.ts`：v0.7 的清單漏了它們。）（v0.10 曾加入 `wxt/browser`，v0.11 移除，理由見下一條。）`lib/models.ts` 不在清單裡（它會把整個資料模型帶進 content script），只能 `import type`；`syncNow` 的 schema 因此放在 `src/content/sync-now.ts`，再由 `lib/messages.ts` 轉出（v0.21）。
 - **DOM clobbering**：頁面的具名元素會變成 isolated world 的全域。`<form id="browser"><input name="runtime">` 讓 `globalThis.browser` 變成那個表單（`wxt/browser` 會選錯物件），`<form id="chrome">` 連 `chrome` 都能蓋掉（M2 審查後實測，Chrome 157），content script 的訊息全部失效，等於頁面能讓 content script 停用。所以 content script 的 `run_at` 是 `document_start`：頁面還沒有任何元素時先取出 `chrome.runtime.sendMessage` 保存起來，DOM 相關的工作等 `DOMContentLoaded`。content script 不 import `wxt/browser`、不用 `browser` 全域（ESLint `no-restricted-globals`）；`check-manifest` 確認 `run_at` 並確認打包檔不含 `globalThis.browser`。`verify:m2` 的每一頁都放這兩種陷阱。
 - 白名單裡的「`src/content/` 底下的 UI 檔案」：`src/content/` 裡的檔案可以用 `./xxx` 互相 import；入口檔 `dlsite-content.ts` 在 `src/entrypoints/`，`./xxx` 會指到 `background` 等其他入口，所以只能用 `../content/xxx`。（v0.9：M1 審查發現入口檔寫 `import './background'` 不會被擋。）
 - content script 禁止使用 `chrome.storage`、`browser.storage` 與 `wxt/storage`（ESLint；`storage.local` 也已鎖住，§4.2），需要的資料一律由 background 回覆。v0.11 起 content script 裡任何物件的 `.storage`、字串 `'storage'`、`.chrome`、`Reflect`、`new Audio`／`Image`／`FontFace`／`Worker`／`Request`／`DOMParser` 等會載入資源的建構式、`createContextualFragment`、`insertAdjacentHTML`、動態 `import()` 都由 ESLint 禁止（M2 審查發現 `chrome!.storage`、`(chrome as S).storage`、`Reflect.get(chrome, 'stor' + 'age')`、`new Audio(url)` 都能繞過名稱比對；`storage.sync` 沒有被 `setAccessLevel` 鎖住）。
@@ -121,7 +122,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
   - `document.createElement` 只能用 `div`、`span`、`button`、`style`；`createElementNS` 只能用 SVG 的 `svg`、`path`、`circle`、`rect`、`g`（不能用 `use`、`image`、`feImage`）。
   - 禁止 `setAttribute` 的第一個參數（`setAttributeNS` 的第二個參數）不是字面值，或是 `src`、`href`、`srcset`、`poster`、`data`、`action`、`formaction`、`ping`、`xlink:href`、`style` 或 `on` 開頭；禁止 `setAttributeNode`、`createAttribute`；禁止對 `src`、`href`、`srcset`、`action`、`style`、`cssText`、`innerHTML`、`outerHTML`、`adoptedStyleSheets` 屬性指派；禁止對 `element.style.*` 指派、`style.setProperty`、`insertRule`、`new CSSStyleSheet()`；字串與樣板字串不能含 `url(`、`@import`、`image-set(`（樣式一律放 `badge-style.ts`）。清空元素用 `replaceChildren()`。
   - 禁止設定 `on*` 事件處理屬性（`window.onmessage = …`、`el.onclick = …`），監聽一律用 `addEventListener`；禁止用字串或樣板字串當屬性名稱取用（`obj['x']`），因為靠名稱比對的規則看不到。
-  - `check-manifest` 另外確認 content script 打包檔不含 `url(`、`@import`、`image-set(`、`setAttributeNode`、`createAttribute`、`insertRule`、`CSSStyleSheet`、`adoptedStyleSheets`、`.onmessage =` 等。（v0.9：M1 審查發現 `el.style.backgroundImage = 'url(…)'`、`setAttributeNS(null, 'style', …)`、`styleEl.textContent = '…url(…)'` 都能繞過 v0.8 的規則。）
+  - `check-manifest` 另外確認 content script 打包檔不含 `url(`、`@import`、`image-set(`、`setAttributeNode`、`createAttribute`、`insertRule`、`CSSStyleSheet`、`adoptedStyleSheets`、`.onmessage =` 等。（v0.9：M1 審查發現 `el.style.backgroundImage = 'url(…)'`、`setAttributeNS(null, 'style', …)`、`styleEl.textContent = '…url(…)'` 都能繞過 v0.8 的規則。）`url(` 的比對（`manifest-policy.ts` 的 `CSS_FETCH_RE`）排除兩種 JavaScript 寫法：`new URL(…)`，以及 zod 打包後的方法定義 `url(e){…}`（單一識別字參數、後面緊接 `{`）；其他寫法照樣擋下，允許與擋下的例子都有單元測試（v0.21，M7 把 zod 帶進 content script 後遇到）。
   - 禁止呼叫 `.click()`、`.submit()`、`.requestSubmit()`、`.dispatchEvent()`、`.focus()`。content script 不操作 DLsite 頁面既有的元素，只讀選擇器取到的元素的 `textContent` 與 `href` 字串。
   - 注入的樣式字串定義在 `lib/badge-style.ts` 的單一常數，`check-manifest` 確認這段字串不含 `url(`、`@import`、`image-set(`。
   - `tests/lint-fixtures/content/` 放上面每一種寫法的範例檔。
@@ -166,7 +167,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
   - `couponList` 加上 `mode: 'same-origin'`：萬一 content script 跑在別的來源（例如 `matches` 寫錯），請求會直接失敗，不會變成跨來源請求。從擴充功能頁面或 background 呼叫時來源是 `chrome-extension://`，`same-origin` 也不會帶 DLsite 的 cookie。
   - `productInfo`、`dlwatcher` 的 `credentials: 'omit'` 是必要的：有 host permission 的擴充功能請求，可能被當成同站而帶上 DLsite 的登入 cookie。
 - `assertAllowed()` 也檢查**參數值**：`product_id` 以 `,` 分開後 1～100 個、每個都通過 `isWorkId()`、沒有重複；`cdn_cache_min === '1'`；每個參數名稱只出現一次；`username`、`password`、`hash` 都是空字串。
-- `apiGet` 檢查**呼叫環境**：`couponList` 要求 `globalThis.location?.origin === 'https://www.dlsite.com'`；`productInfo`、`dlwatcher` 要求在 service worker 裡執行（`typeof ServiceWorkerGlobalScope !== 'undefined' && globalThis instanceof ServiceWorkerGlobalScope`，而且 `location.protocol === 'chrome-extension:'`）。不符就丟例外。環境判斷寫成可注入的 `getRuntimeEnv()`，Vitest 測試時替換它（要在 Vitest 裡讓 `instanceof ServiceWorkerGlobalScope` 成立很麻煩）。
+- `apiGet` 檢查**呼叫環境**：`couponList` 要求 `globalThis.location?.origin === 'https://www.dlsite.com'`；`productInfo`、`dlwatcher` 要求在 service worker 裡執行（`typeof ServiceWorkerGlobalScope !== 'undefined' && globalThis instanceof ServiceWorkerGlobalScope`，而且 `location.protocol === 'chrome-extension:'`）。不符就丟例外。先比 `protocol` 再做 `instanceof`：DLsite 頁面放一個 `<form id="ServiceWorkerGlobalScope">` 就能讓這個全域變成表單元素，`instanceof` 會丟例外，優惠券同步因此失效（v0.21，`verify:m7` 的假頁面有這個陷阱）。環境判斷寫成可注入的 `getRuntimeEnv()`，Vitest 測試時替換它（要在 Vitest 裡讓 `instanceof ServiceWorkerGlobalScope` 成立很麻煩）。
 - 擴充功能頁面需要查價時送訊息（`lookup`、`recheck`），由 background 套用頻率限制與快取後回覆（§3.1）。
 - `product_id` 的逗號被 `URLSearchParams` 編碼成 `%2C`：2026-11-23 實測 DLsite 接受，結果和未編碼相同。
 - **只有 `couponList` 會帶 cookie。** 其他 DLsite 路徑（購物車、結帳、領券、帳號設定）一律不發請求。F2 購物車同步只讀你自己打開的購物車頁面 DOM。
@@ -209,7 +210,8 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
   | `import { browser as b }`、`chrome['tabs'].create(…)`、`window['open'](…)`、`as N.DlsiteNavUrl`、`type U = DlsiteNavUrl`、`import { coerce } from 'zod'` | `no-restricted-syntax` |
   | content script 的 `img.src = …`、`el.setAttribute('href', …)`、`el.click()`、`document.createElement('img')`、`chrome.storage.local.get(…)` | `no-restricted-syntax`（content script 專用設定，§3.2.5） |
   | content script 的 `el.style.x = …`、`setAttributeNS(null, 'style', …)`、`setAttributeNode`、含 `url(` 的字串、`new CSSStyleSheet()`、`window.onmessage = …`、`const c = chrome`、`chrome['storage']` | `no-restricted-syntax` |
-  | `dlsite-content.ts` 的 `import './background'` | `no-restricted-imports` |
+  | `dlsite-content.ts` 的 `import './background'`、content script import `lib/models.ts`（`import type` 除外）、`lib/coupons/sync.ts` | `no-restricted-imports` |
+  | `lib/text.ts` 以外的 `new DOMParser()`、`const P = DOMParser`、`globalThis.DOMParser`；任何檔案的 `parseHTMLUnsafe`、`setHTMLUnsafe`（含解構）；`lib/text.ts` 裡的 `append(…)`、`innerHTML` | `no-restricted-syntax`／`no-restricted-globals` |
 - 單元測試：`buildWorkUrl` 對所有分站列舉值、`nav.ts` 的每個常數，都不能產生 `/home/mypage/coupon`、加入購物車的路徑、`/buy` 或任何帳號設定路徑。
 - 注入 DLsite 頁面的 UI 不放任何網址（§3.2.5）。
 - 擴充功能不提供「一鍵加入購物車」「前往結帳」「套用優惠券」這類按鈕。

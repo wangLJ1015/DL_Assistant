@@ -1,7 +1,7 @@
 // §3.2.4 訊息白名單與來源檢查。訊息清單是完整的：新增訊息要改規格與快照測試。
 import { z } from 'zod';
 import { isWorkId } from './ids';
-import { intIn } from './schema';
+import { intIn, MAX_COUPONS } from './schema';
 import { historyRecordSchema, isoSchema, priceSnapshotSchema, rulesSchema } from './models';
 
 const workId = z.string().refine(isWorkId, { message: 'invalid work id' });
@@ -12,8 +12,8 @@ export const couponSyncResultSchema = z.discriminatedUnion('status', [
   z
     .object({
       status: z.literal('ok'),
-      // 每張券的完整驗證在 background 重做（M7，§5.4）；這裡只限制形狀與數量。
-      coupons: z.array(z.unknown()).max(500),
+      // 每張券的完整驗證在 background 重做（lib/coupons/sync.ts，§5.4）；這裡只限制形狀與數量。
+      coupons: z.array(z.unknown()).max(MAX_COUPONS),
       total: z.number().int().min(0).max(10_000),
       invalid: z
         .array(z.object({ index: z.number().int().min(0), path: z.string().max(200), code: z.string().max(50) }).strict())
@@ -24,6 +24,8 @@ export const couponSyncResultSchema = z.discriminatedUnion('status', [
   z.object({ status: z.literal('failed'), httpStatus: z.number().int().min(0).max(999).optional() }).strict(),
   z.object({ status: z.literal('unparsable') }).strict(),
 ]);
+
+export type CouponSyncResult = z.infer<typeof couponSyncResultSchema>;
 
 export const contentMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('cartClicked'), id: workId }).strict(),
@@ -69,15 +71,22 @@ export const extMessageSchema = z.discriminatedUnion('type', [
 export type ExtMessage = z.infer<typeof extMessageSchema>;
 
 // ---- background → content script ----
+// 定義在 src/content/sync-now.ts：content script 執行時 import 這個檔案的話，會把 models.ts 也打包進去（§3.2.5 白名單不允許）。
 
-export const toContentMessageSchema = z.discriminatedUnion('type', [z.object({ type: z.literal('syncNow') }).strict()]);
-export type ToContentMessage = z.infer<typeof toContentMessageSchema>;
+export { isBackgroundSender, toContentMessageSchema, type ToContentMessage } from '../content/sync-now';
 
 // ---- 回覆 ----
-// badgeInfo 與 lookup 的回覆也寫成 schema：形狀用快照測試鎖住（§3.2.4），單元測試用它們檢查實際的回覆。
+// badgeInfo、lookup、shouldSyncCoupons 的回覆也寫成 schema：形狀用快照測試鎖住（§3.2.4），單元測試用它們檢查實際的回覆。
 // 送出與接收時不再驗證一次（兩端都是擴充功能自己的程式）。
 
 export type WriteReply = { ok: true } | { ok: false; reason: string };
+
+/** `shouldSyncCoupons`：要不要同步由 background 決定（§5.4 同步排程），要同步時附上一次性的 token。 */
+export const shouldSyncReplySchema = z.discriminatedUnion('sync', [
+  z.object({ sync: z.literal(false) }).strict(),
+  z.object({ sync: z.literal(true), token: z.uuid() }).strict(),
+]);
+export type ShouldSyncReply = z.infer<typeof shouldSyncReplySchema>;
 
 const lowestPeriod = { price: z.number().int().min(0), start: isoSchema, end: isoSchema };
 /** `badgeInfo` 的史低：DLWatcher 的要標示取得時間，自己的紀錄要標示從哪天開始（§3.6）。 */
@@ -161,11 +170,6 @@ export function isExtPageSender(sender: SenderLike, runtimeId: string, extBaseUr
     extBaseUrl === `${extOrigin}/` &&
     sender.url.startsWith(extBaseUrl)
   );
-}
-
-/** content script 端：只接受來自 background（同一個擴充功能、沒有 tab）的訊息。 */
-export function isBackgroundSender(sender: SenderLike, runtimeId: string): boolean {
-  return sender.id === runtimeId && sender.tab === undefined;
 }
 
 export type Classified = { from: 'content'; msg: ContentMessage } | { from: 'ext'; msg: ExtMessage } | { from: 'rejected' };

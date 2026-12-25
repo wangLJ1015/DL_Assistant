@@ -969,3 +969,43 @@ exports[`message schemas > replies of badgeInfo and lookup are locked by snapsho
   },
 }
 `;
+
+exports[`message schemas > the reply of shouldSyncCoupons is locked by snapshot (M7) 1`] = `
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "sync": {
+          "const": false,
+          "type": "boolean",
+        },
+      },
+      "required": [
+        "sync",
+      ],
+      "type": "object",
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "sync": {
+          "const": true,
+          "type": "boolean",
+        },
+        "token": {
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "sync",
+        "token",
+      ],
+      "type": "object",
+    },
+  ],
+}
+`;

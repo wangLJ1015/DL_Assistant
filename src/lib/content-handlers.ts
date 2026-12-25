@@ -1,6 +1,7 @@
 // content script → background 訊息的處理（§3.2.4）。來源檢查與 schema 驗證已在 classifyMessage 做完。
 import { autoTrack, CART_SNAPSHOT_MAX_NEW, claimDocument, type AutoTrackResult } from './auto-track';
-import type { ContentMessage, SenderLike, WriteReply } from './messages';
+import { acceptCouponSyncResult, requestCouponSync } from './coupons/sync';
+import type { ContentMessage, SenderLike, ShouldSyncReply, WriteReply } from './messages';
 import { getBadgeInfo } from './badge-info';
 import { workIdFromUrl } from './ids';
 import { lookupWork } from './lookup';
@@ -20,7 +21,7 @@ const isOwnWorkPage = (id: string, sender: SenderLike) => sender.url !== undefin
 
 const tabKey = (sender: SenderLike) => String((sender.tab as { id?: number } | undefined)?.id ?? 'none');
 
-export type ContentReply = WriteReply | BadgeInfoReply | LookupReply;
+export type ContentReply = WriteReply | BadgeInfoReply | LookupReply | ShouldSyncReply;
 
 export async function handleContentMessage(msg: ContentMessage, sender: SenderLike): Promise<ContentReply> {
   switch (msg.type) {
@@ -60,8 +61,9 @@ export async function handleContentMessage(msg: ContentMessage, sender: SenderLi
       if (msg.page === 'lookup') await openPopupWindow(extPageUrl('lookup', { id: msg.id }));
       else await openTab(extPageUrl('dashboard'));
       return { ok: true };
-    default:
-      // shouldSyncCoupons、couponSyncResult 在 M7。
-      return { ok: false, reason: 'notImplemented' };
+    case 'shouldSyncCoupons':
+      return requestCouponSync(sender);
+    case 'couponSyncResult':
+      return acceptCouponSyncResult(msg, sender);
   }
 }

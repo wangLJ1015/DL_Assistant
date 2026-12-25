@@ -1,7 +1,8 @@
 // §2 F7、§6.2 儀表板：追蹤清單表格＋單一作品的走勢圖＋等待建議＋最近的通知。
 // 擴充功能頁面直接讀 storage（§4.2），寫入一律送訊息給 background。
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
+import { CouponPanel } from '../../components/CouponPanel';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import type { ExtMessage } from '../../lib/messages';
@@ -18,7 +19,7 @@ import { isOnSale } from '../../lib/rules';
 import { localDate, localMonthDayTime } from '../../lib/dates';
 import { REASON_TEXT, reasonText, send } from '../../lib/ext-client';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
-import { buildTrend, isDlwatcherActive, lastAvailableAt, shouldSuggestWait, summarizeLowest } from '../../lib/history';
+import { buildTrend, isDlwatcherActive, lastAvailableAt, shouldSuggestWait, summarizeLowest, type Trend } from '../../lib/history';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
 import { readItems, readRecentNotifications, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
 import { TrendChart } from './TrendChart';
@@ -218,7 +219,7 @@ export function App() {
   }, [data, filter]);
 
   const selectedRow = rows.find((r) => r.item.id === selected);
-  // 記住結果：buildTrend 每次都回傳新物件，不記住的話每次 render 都會銷毀並重建圖表
+  // 記住結果，不用每次 render 都重算；內容沒變時不重建圖表由 TrendChart 處理
   const trend = useMemo(
     () => (data && selectedRow ? buildTrend(selectedRow.history, selectedRow.log, data.settings) : null),
     [data, selectedRow],
@@ -286,7 +287,7 @@ export function App() {
                   settings={data.settings}
                   nowMs={nowMs}
                   busy={busy.has(r.item.id)}
-                  selected={selected === r.item.id}
+                  trend={selected === r.item.id ? trend : null}
                   onToggle={() => setSelected((s) => (s === r.item.id ? null : r.item.id))}
                   onAction={(msg) => void run(r.item.id, msg)}
                   onError={(reason) => setError(describe(reason))}
@@ -297,21 +298,7 @@ export function App() {
         </div>
       )}
 
-      {selectedRow && trend && (
-        <section className="mt-4 rounded border border-gray-200 p-3" data-testid="trend-panel">
-          <h2 className="mb-2 font-bold">
-            {selectedRow.item.title || selectedRow.item.id} 的價格走勢
-            <span className="ml-2 text-xs font-normal text-gray-500">
-              {trend.source === 'dlwatcher' ? 'DLWatcher 走勢（估算）' : '自己的查價紀錄'}
-            </span>
-          </h2>
-          <TrendChart trend={trend} />
-          <div className="mt-2 text-xs text-gray-600">
-            <LowestDetail history={selectedRow.history} log={selectedRow.log} settings={data.settings} />
-          </div>
-        </section>
-      )}
-
+      <CouponPanel list />
       <RecentNotifications recent={data.recent} />
     </main>
   );
@@ -322,18 +309,60 @@ function NavClearFilter() {
   return <span className="ml-2 text-xs text-blue-900">（移除網址的 ?n= 參數即可看全部）</span>;
 }
 
+/**
+ * 展開列裡的走勢圖（§2 F7）。放在那一列下面，不放在表格外：清單一長，表格下面的圖在畫面外，看起來像沒有圖。
+ * 展開時捲到整塊都看得到；scroll-mt 留出上面那一列作品的高度。
+ */
+function TrendPanel({ r, trend, settings }: { r: RowView; trend: Trend; settings: Settings }) {
+  const ref = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    // 一定要用大括號：新版 Chrome 的 scrollIntoView() 會回傳 Promise，直接回傳會被 React 當成清理函式呼叫，整頁當掉
+    void ref.current?.scrollIntoView({ block: 'nearest' });
+  }, []);
+  const hasPrice = trend.segments.some((s) => s.price !== null);
+  return (
+    <section
+      ref={ref}
+      className="mt-2 scroll-mt-32 scroll-mb-2 rounded border border-gray-200 bg-white p-3"
+      aria-label={`${r.item.title || r.item.id} 的價格走勢`}
+      data-testid="trend-panel"
+    >
+      <h2 className="mb-2 font-bold">
+        價格走勢
+        {hasPrice && (
+          <span className="ml-2 text-xs font-normal text-gray-500">
+            {trend.source === 'dlwatcher' ? 'DLWatcher 走勢（估算）' : '自己的查價紀錄'}
+          </span>
+        )}
+      </h2>
+      {hasPrice ? (
+        <TrendChart trend={trend} />
+      ) : (
+        <p className="text-gray-500" data-testid="trend-empty">
+          還沒有走勢資料，查到價格後就會顯示。
+        </p>
+      )}
+      <div className="mt-2 text-xs text-gray-600">
+        <LowestDetail history={r.history} log={r.log} settings={settings} />
+      </div>
+    </section>
+  );
+}
+
 interface RowProps {
   r: RowView;
   settings: Settings;
   nowMs: number;
   busy: boolean;
-  selected: boolean;
+  /** 這一列展開時的走勢；沒有展開是 null。 */
+  trend: Trend | null;
   onToggle: () => void;
   onAction: (msg: ExtMessage) => void;
   onError: (reason: string) => void;
 }
 
-function Row({ r, settings, nowMs, busy, selected, onToggle, onAction, onError }: RowProps) {
+function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: RowProps) {
+  const selected = trend !== null;
   const { item, snap, history, log } = r;
   const onSale = snap ? isOnSale(snap, nowMs) : false;
   const low = summarizeLowest(history, log, settings);
@@ -404,7 +433,7 @@ function Row({ r, settings, nowMs, busy, selected, onToggle, onAction, onError }
           </button>
         </td>
       </tr>
-      {selected && (
+      {trend && (
         <tr className="bg-blue-50/40">
           <td colSpan={9} className="p-2">
             <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -435,6 +464,7 @@ function Row({ r, settings, nowMs, busy, selected, onToggle, onAction, onError }
               </button>
               <span className="ml-auto text-gray-500">{lastOk ? `最後成功查價 ${localDate(lastOk)}` : '還沒有成功查價'}</span>
             </div>
+            <TrendPanel r={r} trend={trend} settings={settings} />
           </td>
         </tr>
       )}

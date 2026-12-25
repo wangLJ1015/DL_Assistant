@@ -17,10 +17,14 @@ const COLORS = { dlwatcher: '#7c3aed', own: '#2563eb' } as const;
 export function TrendChart({ trend }: { trend: Trend }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
+  // 用內容決定要不要重畫：查價途中佇列每動一次，儀表板就重讀資料、產生內容相同的新物件，
+  // 重建圖表會閃爍，也會關掉滑鼠停著的提示
+  const content = JSON.stringify(trend);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const trend = JSON.parse(content) as Trend;
     const { points, dashed } = segmentsToChartData(trend.segments);
     const color = COLORS[trend.source];
     const dataset: ChartDataset<'line', { x: number; y: number | null }[]> = {
@@ -69,11 +73,12 @@ export function TrendChart({ trend }: { trend: Trend }) {
       chart.destroy();
       chartRef.current = null;
     };
-  }, [trend]);
+  }, [content]);
 
   return (
     <div className="relative h-64 w-full">
-      <canvas ref={canvasRef} data-testid="trend-chart" />
+      {/* absolute：canvas 的寬度不能撐開表格的儲存格，否則視窗縮小時圖不會跟著縮 */}
+      <canvas ref={canvasRef} className="absolute inset-0" data-testid="trend-chart" />
     </div>
   );
 }

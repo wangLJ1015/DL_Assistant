@@ -8,6 +8,7 @@ import {
   CONTENT_SCRIPT_FILE,
   CONTENT_SCRIPT_MATCHES,
   CONTENT_SCRIPT_RUN_AT,
+  CSS_FETCH_RE,
   MANIFEST_CSP,
   MANIFEST_HOST_PERMISSIONS,
   MANIFEST_PERMISSIONS,
@@ -125,8 +126,7 @@ if (!existsSync(contentPath)) {
     [/\bimport\s*\(/, 'dynamic import'],
     [/\.css\b/, 'CSS file reference'],
     // 樣式裡的 url() 等會以 DLsite 頁面的身分發出帶 cookie 的請求（§3.2.5）
-    // CSS 的 url() 不分大小寫；JS 的 new URL(...) 不算
-    [/(?<!new\s+)url\s*\(|@import|image-set\s*\(/i, 'url( / @import / image-set('],
+    [CSS_FETCH_RE, 'url( / @import / image-set('],
     [/setAttributeNode|createAttribute|insertRule|CSSStyleSheet|adoptedStyleSheets/, 'attribute node / stylesheet API'],
     [/\.on(message|click|error|load)\s*=/, 'on* event handler property'],
     // isolated world 沒有 browser 全域，頁面能用 <form id="browser"> 蓋掉它（v0.11，M2 審查）；content script 一律用 chrome

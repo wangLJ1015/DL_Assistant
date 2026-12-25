@@ -3,6 +3,7 @@
 // 每處理完一件（一批）就寫回。每次喚醒最多處理 60 秒，還有剩就設 drain alarm 接著做。
 // 處理中每一步都把 drain alarm 往後推 30 秒：service worker 在中途被終止時，alarm 會把它叫醒接著做。
 import { browser } from 'wxt/browser';
+import { checkExpiringCoupons } from './coupons/sync';
 import { isoToMs, msToIso, nowIso } from './dates';
 import { isDlwatcherActive } from './history';
 import {
@@ -585,6 +586,8 @@ export async function startRun(): Promise<void> {
       ...(pruned.size !== notified.size ? { notified: pruned } : {}),
     });
   });
+  // §6.1：優惠券到期提醒每一輪判斷一次（用目前的快照）；失敗不影響查價
+  await checkExpiringCoupons().catch((e: unknown) => console.error('[DL_Assistant] 優惠券到期檢查失敗', e));
   await enqueue('productInfo', ids);
   await enqueueDlwatcher(ids);
   void kick();

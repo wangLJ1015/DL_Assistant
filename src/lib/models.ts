@@ -98,6 +98,105 @@ export const priceSnapshotSchema = z
   .strict();
 export type PriceSnapshot = z.infer<typeof priceSnapshotSchema>;
 
+// ---- 持有的優惠券（§5.3、§5.4）----
+
+const couponTag = z.string().min(1).max(100);
+const couponTags = z.array(couponTag).min(1).max(500);
+export const COUPON_KEY_MAX = 300;
+
+/** content script 解析後送來的券。background 收到時、從 storage 讀回時都用這份 schema 重新驗證。 */
+const couponInputFields = {
+  id: z.string().min(1).max(200),
+  name: z.string().min(1).max(600),
+  /** unknown：不認得的 discount_type，只顯示、不參與試算。 */
+  kind: z.enum(['rate', 'price', 'unknown']),
+  value: z.number().int().min(0).max(100_000),
+  multiUse: z.boolean(),
+  usage: z
+    .object({ count: z.number().int().min(0).max(1_000_000), limit: z.number().int().min(0).max(1_000_000) })
+    .strict()
+    .optional(),
+  eligibility: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('custom_genre'), genres: couponTags }).strict(),
+    z.object({ type: z.literal('site_ids'), siteIds: couponTags }).strict(),
+    z.object({ type: z.literal('payment'), siteIds: couponTags }).strict(),
+    /** 不認得的 condition_type，或適用範圍無法解析。 */
+    z.object({ type: z.literal('unknown') }).strict(),
+  ]),
+  affectsPayment: z.boolean(),
+  maxItemPrice: price.optional(),
+  minSpend: price,
+  minItems: z.number().int().min(1).max(1000),
+  workFormats: couponTags.optional(),
+  appliesToDiscounted: z.boolean().nullable(),
+  floors: z
+    .object({
+      doujin: z.boolean(),
+      books: z.boolean(),
+      pc: z.boolean(),
+      app: z.boolean(),
+      ai: z.boolean(),
+      female: z.boolean(),
+      adult: z.boolean(),
+    })
+    .strict(),
+  startsAt: isoSchema,
+  expiresAt: isoSchema,
+  conditionText: z.string().max(4000),
+  plannerUsable: z.boolean(),
+  unusableReason: z.string().min(1).max(200).optional(),
+};
+
+interface CouponConsistency {
+  kind: 'rate' | 'price' | 'unknown';
+  value: number;
+  eligibility: { type: string };
+  plannerUsable: boolean;
+  unusableReason?: string | undefined;
+}
+/** 折扣數值的範圍；看不懂的券不能標成可以試算（不信任 content script 的判斷）。 */
+function isConsistentCoupon(c: CouponConsistency): boolean {
+  if (c.kind === 'rate' && (c.value < 1 || c.value > 100)) return false;
+  if (c.kind === 'price' && c.value < 1) return false;
+  if (c.plannerUsable !== (c.unusableReason === undefined)) return false;
+  const cannotPlan = c.kind === 'unknown' || c.eligibility.type === 'unknown' || (c.eligibility.type === 'payment' && c.kind === 'rate');
+  return !(cannotPlan && c.plannerUsable);
+}
+
+export const couponInputSchema = z.object(couponInputFields).strict().refine(isConsistentCoupon);
+export type CouponInput = z.infer<typeof couponInputSchema>;
+
+export const couponSchema = z
+  .object({ ...couponInputFields, key: z.string().min(1).max(COUPON_KEY_MAX), syncedAt: isoSchema })
+  .strict()
+  .refine(isConsistentCoupon);
+export type Coupon = z.infer<typeof couponSchema>;
+
+/**
+ * 優惠券同步狀態（§5.4）。empty：讀到 [] 但本機還有沒過期的券；unparsable：JSON.parse 失敗；unreadable：非空陣列但全部解析失敗。
+ * 第一次同步還沒有結果時 lastResult 省略。
+ */
+/** 解析失敗的欄位與錯誤種類（只有名稱與代碼，沒有原始值，§3.3）。最多記幾種。 */
+export const MAX_INVALID_FIELDS = 20;
+export const couponSyncStateSchema = z
+  .object({
+    lastSuccessAt: isoSchema.optional(),
+    /** 每次發出 syncToken 的時間。 */
+    lastAttemptAt: isoSchema.optional(),
+    /** 收到 lastResult 的時間（popup 用它判斷這次「立即同步」有沒有結果）。 */
+    lastResultAt: isoSchema.optional(),
+    lastResult: z.enum(['ok', 'empty', 'notLoggedIn', 'failed', 'unparsable', 'unreadable']).optional(),
+    invalidCount: z.number().int().min(0).max(10_000),
+    invalidFields: z
+      .array(z.object({ path: z.string().max(60), code: z.string().max(50), count: z.number().int().min(1).max(10_000) }).strict())
+      .max(MAX_INVALID_FIELDS)
+      .optional(),
+    /** lastResult 是 failed、而且 DLsite 有回應時的狀態碼。 */
+    httpStatus: z.number().int().min(0).max(999).optional(),
+  })
+  .strict();
+export type CouponSyncState = z.infer<typeof couponSyncStateSchema>;
+
 // ---- 史低與歷史（IndexedDB "history"，§5.3）----
 
 /** 走勢點總數上限（2026-11-23 實測：上架 3 年多的作品 84 點）。 */

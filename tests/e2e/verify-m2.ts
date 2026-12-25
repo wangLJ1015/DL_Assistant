@@ -101,6 +101,8 @@ async function main() {
   const cdp = new Cdp(child.stdio[3] as Writable, child.stdio[4] as Readable);
   const disarm = watchdog('verify-m2', 5 * 60_000, () => [child]);
   const realRequests: string[] = [];
+  /** 優惠券同步（F14）的請求：回覆未登入的重新導向。1 小時內不重試，所以整支腳本最多一次。 */
+  let couponRequests = 0;
 
   try {
     note('Chrome', String((await cdp.send('Browser.getVersion')).product));
@@ -115,14 +117,14 @@ async function main() {
       if (e.method !== 'Fetch.requestPaused') return;
       const req = e.params.request as { url: string };
       const u = new URL(req.url);
-      const reply = (status: number, type: string, body: string) =>
+      const reply = (status: number, type: string, body: string, headers: { name: string; value: string }[] = []) =>
         void cdp
           .send(
             'Fetch.fulfillRequest',
             {
               requestId: e.params.requestId,
               responseCode: status,
-              responseHeaders: [{ name: 'Content-Type', value: type }],
+              responseHeaders: [{ name: 'Content-Type', value: type }, ...headers],
               body: Buffer.from(body).toString('base64'),
             },
             e.sessionId,
@@ -132,6 +134,9 @@ async function main() {
         void cdp.send('Fetch.continueRequest', { requestId: e.params.requestId }, e.sessionId).catch(() => undefined);
       } else if (u.host === 'www.dlsite.com' && u.pathname === '/maniax/product/info/ajax') {
         reply(200, 'application/json', '[]');
+      } else if (u.host === 'www.dlsite.com' && u.pathname === '/home/mypage/coupon/list/ajax') {
+        couponRequests++;
+        reply(302, 'text/html', '', [{ name: 'Location', value: 'https://www.dlsite.com/home/login' }]);
       } else if (u.host === 'dlwatcher.com' && u.pathname.startsWith('/product/')) {
         reply(404, 'text/html', 'not found');
       } else if (u.host === 'www.dlsite.com' && Object.hasOwn(FAKE, u.pathname)) {
@@ -367,9 +372,9 @@ async function main() {
     );
 
     record(
-      '沒有需要擋下的對外請求（DLsite 頁面、商品 API、DLWatcher 全部由 CDP 回應）',
-      realRequests.length === 0,
-      realRequests.slice(0, 3).join(' | ') || 'none',
+      '沒有需要擋下的對外請求（DLsite 頁面、商品 API、DLWatcher 全部由 CDP 回應）；未登入時優惠券最多請求一次（F14）',
+      realRequests.length === 0 && couponRequests <= 1,
+      `${realRequests.slice(0, 3).join(' | ') || 'none'}；優惠券 ${couponRequests} 次`,
     );
   } finally {
     await closeChrome(child, cdp);
