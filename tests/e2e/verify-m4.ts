@@ -41,6 +41,8 @@ interface Price {
 /** 每件作品目前的價格；不在這裡的作品不出現在回應裡（查不到）。 */
 const prices = new Map<string, Price>();
 const OFFICIAL = 1980;
+/** 幾天後的截止時間（JST 23:59:59）。不寫死日期：過了截止日，作品就不算在打折。 */
+const endAfterDays = (days: number) => `${new Date(Date.now() + days * 86_400_000 + 9 * 3_600_000).toISOString().slice(0, 10)} 23:59:59`;
 
 function productFor(reqIds: string[]): string {
   const out: Record<string, unknown> = {};
@@ -201,7 +203,7 @@ async function notificationsPart() {
       baseline ?? 'no baseline',
     );
 
-    prices.set(A, { price: 990, campaign: 'c1', end: '2027-01-05 23:59:59' });
+    prices.set(A, { price: 990, campaign: 'c1', end: endAfterDays(10) });
     await runCheck('sale c1');
     const sys1 = await systemNotifications();
     const r1 = await recent();
@@ -214,7 +216,7 @@ async function notificationsPart() {
     record('同一段優惠再查價不重發', (await recent()).length === 1 && (await systemNotifications()).length === 1);
     prices.set(A, { price: OFFICIAL });
     await runCheck('regular');
-    prices.set(A, { price: 990, campaign: 'c2', end: '2027-01-20 23:59:59' });
+    prices.set(A, { price: 990, campaign: 'c2', end: endAfterDays(25) });
     await runCheck('sale c2');
     const r2 = await recent();
     record(

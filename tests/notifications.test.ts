@@ -93,13 +93,24 @@ function productFor(reqIds: readonly string[]): string {
 const created = () => fakeBrowser.notifications.getAllCreateOptions();
 const createdList = () => Object.entries(created());
 
+/**
+ * 假時鐘（只換 Date，計時器照常）。查價時間不晚於上一筆紀錄時 priceLog 不寫（§5.3），用真的時鐘的話，
+ * 兩次查價落在同一毫秒就會少一筆紀錄，測試偶爾失敗；寫死的截止日過了之後則是每次都失敗。
+ */
+const T0 = Date.parse('2026-11-24T00:00:00.000Z');
+const tick = () => vi.setSystemTime(Date.now() + 60_000);
+
+/** 查價一次。前後時鐘都往前走：前後由 setPaused、startRun 觸發的查價也不會和這次同一時間。 */
 async function check(list: string[]) {
+  tick();
   const r = await refreshPrices(list);
   await whenIdle();
+  tick();
   return r;
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: T0 });
   fakeBrowser.reset();
   __setTimingForTest({ productIntervalMs: 0, dlwatcherIntervalMs: 0 });
   prices = new Map();
@@ -113,6 +124,7 @@ afterEach(async () => {
   await whenIdle();
   __setTimingForTest();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('M4 completion criteria', () => {
@@ -496,6 +508,7 @@ describe('M4 review fixes and missing cases (v0.16)', () => {
     setAll(list, { price: 2000 });
     await queue.startRun();
     await whenIdle();
+    tick();
     setAll(list, { price: 1000, campaign: 'c1' });
     await queue.startRun();
     await whenIdle();
