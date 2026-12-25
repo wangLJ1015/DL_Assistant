@@ -17,7 +17,7 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | M7 優惠券同步（content script 呼叫優惠券 API、同步鎖、立即同步、到期提醒、儀表板的券清單） | ✅ 完成，依審查修正（v0.25），PR #5 已合併；還沒有用登入的帳號核對 |
 | M8 購買試算（分單＋用券最佳化、`planner.html`、比較表、「留著不用」） | ✅ 完成，依審查修正（v0.27），PR #6 已合併；還沒有用真的券、真的購物車金額核對 |
 | M9 匯出、台幣參考價、popup 的優惠摘要與最近的通知 | ✅ 完成，依審查修正（v0.31），PR #7 已合併 |
-| M10 設定頁 `options.html`（查價週期、通知開關、不顯示作品名稱、隱私說明） | ✅ 完成，依審查修正（v0.33） |
+| M10 設定頁 `options.html`（查價週期、通知開關、不顯示作品名稱、隱私說明） | ✅ 完成，依審查修正（v0.33），PR #8 已合併 |
 
 v1 的里程碑到 M9 為止，M10 補上規格有寫、但一直沒有介面的設定；之後是 SPEC.md §9 的「第二階段（選做）」，要做哪一項由使用者決定。
 
@@ -115,6 +115,7 @@ node tests/e2e/check-context-menu.ts                           # 原生右鍵選
 - **實機驗證抓 CSP 違規**（M9 審查）：要 `Log.enable` 並看 `Log.entryAdded` 的 `source: 'security'`；`Runtime.exceptionThrown` 與 console.error 都看不到。開了別的分頁之後，截圖與滑鼠點擊前要先 `Page.bringToFront`，否則背景分頁會一直等。
 - **日期**：只能在 `lib/dates.ts` 解析；DLsite 的時間是 JST、沒有年份（§5.5）。
 - **實機驗證**：Chrome 137 起正式版不支援 `--load-extension`，改用 CDP 的 `Extensions.loadUnpacked` 加 `--enable-unsafe-extension-debugging`。WXT 會在 `generateBundle` 之後再改寫檔案，需要最終檔案內容時用 `writeBundle`。
+- **測試不要依賴真的時鐘**（2026-12-26，`main` 的 CI 偶爾失敗）：連續查價的單元測試用假時鐘（`vi.useFakeTimers({ toFake: ['Date'] })`），每次查價前後往前走。兩次查價落在同一毫秒時，後一筆不會寫進 priceLog。截止日不要寫死成「現在之後的某一天」，過了那天測試就會失敗；實機驗證用 `verify-m4.ts` 的 `endAfterDays()` 這種相對日期。
 - **`useEffect` 的箭頭函式要用大括號**（v0.22 踩到）：Chrome 159 的 `scrollIntoView()` 回傳 Promise，寫成 `useEffect(() => el.scrollIntoView())` 會被 React 當成清理函式呼叫，整頁當掉，而 TypeScript 看不出來。
 - **Windows 環境**：`.gitattributes` 強制 LF。bash 的 heredoc 遇到反斜線、反引號很容易壞，複雜的檔案修改用 Edit 工具或寫成腳本檔再執行。
 - **反斜線 u 的跳脫寫法會被工具換成真的字元**（M4 踩到）：用 Write、Edit 或 heredoc 寫 U+2028、U+202E 這類字元的跳脫寫法時，檔案裡常常變成實際的字元，而 U+2028 放在 regex 字面裡是語法錯誤（§6.2 特別警告過）。寫完要用 node 以 `String.fromCharCode()` 檢查或替換；測試裡要用這些字元就寫 `String.fromCharCode(0x202e)`。
