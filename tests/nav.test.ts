@@ -20,6 +20,7 @@ describe('nav.ts', () => {
     const base = fakeBrowser.runtime.getURL('/');
     expect(extPageUrl('dashboard')).toBe(`${base}dashboard.html`);
     expect(extPageUrl('lookup', { id: 'RJ01014447' })).toBe(`${base}lookup.html?id=RJ01014447`);
+    expect(extPageUrl('options')).toBe(`${base}options.html`);
     expect(extPageUrl('dashboard', { n: 'abc' })).toBe(`${base}dashboard.html?n=abc`);
   });
 
@@ -29,5 +30,7 @@ describe('nav.ts', () => {
     expect(() => extPageUrl('dashboard', { id: 'RJ01014447' })).toThrow();
     expect(() => extPageUrl('dashboard', { n: 'x'.repeat(65) })).toThrow();
     expect(() => extPageUrl('planner', { n: 'x' })).toThrow();
+    expect(() => extPageUrl('options', { n: 'x' })).toThrow();
+    expect(() => extPageUrl('options', { id: 'RJ01014447' })).toThrow();
   });
 });

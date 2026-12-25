@@ -21,7 +21,15 @@ import { isOnSale } from '../../lib/rules';
 import { localDate, localMonthDayTime } from '../../lib/dates';
 import { REASON_TEXT, reasonText, send } from '../../lib/ext-client';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
-import { buildTrend, isDlwatcherActive, lastAvailableAt, shouldSuggestWait, summarizeLowest, type Trend } from '../../lib/history';
+import {
+  buildTrend,
+  dlwatcherPausedSince,
+  isDlwatcherActive,
+  lastAvailableAt,
+  shouldSuggestWait,
+  summarizeLowest,
+  type Trend,
+} from '../../lib/history';
 import { hasOtherPrice } from '../../lib/deals';
 import { extPageUrl, openTab } from '../../lib/nav';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
@@ -235,6 +243,7 @@ export function App() {
         <p className="text-gray-500">載入中…</p>
       </main>
     );
+  const pausedSince = dlwatcherPausedSince(data.settings);
 
   return (
     <main className="mx-auto max-w-5xl p-4 text-sm text-gray-900">
@@ -248,15 +257,22 @@ export function App() {
           >
             購買試算
           </button>
+          <button
+            type="button"
+            className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
+            onClick={() => void openTab(extPageUrl('options'))}
+          >
+            設定
+          </button>
           <ExportButton />
         </div>
       </div>
 
       {dbOutdated && <Banner tone="warn">擴充功能已更新，請重新整理這個頁面。</Banner>}
       {lockFailed && <Banner tone="warn">這個 Chrome 版本無法限制網頁程式讀取擴充功能的資料。請更新 Chrome。</Banner>}
-      {data.settings.dlwatcherAutoPausedAt && (
+      {pausedSince && (
         <Banner tone="warn">
-          DLWatcher 似乎已停止服務，已改用自己的紀錄（{localDate(data.settings.dlwatcherAutoPausedAt)} 自動暫停）。
+          DLWatcher 似乎已停止服務，已改用自己的紀錄（{localDate(pausedSince)} 自動暫停）。
           <button type="button" className="ml-1 text-blue-700 underline" onClick={() => void run('__dlw', { type: 'resumeDlwatcher' })}>
             重新開啟
           </button>

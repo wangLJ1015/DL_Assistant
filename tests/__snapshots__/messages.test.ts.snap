@@ -471,13 +471,6 @@ exports[`message schemas > are locked by snapshot (adding a message must update 
                     "type": "boolean",
                   },
                 },
-                "required": [
-                  "sale",
-                  "target",
-                  "lowest",
-                  "ending",
-                  "couponExpiring",
-                ],
                 "type": "object",
               },
               "showBadge": {

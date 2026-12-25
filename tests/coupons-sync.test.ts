@@ -156,11 +156,28 @@ describe('sync schedule and lock (§5.4)', () => {
     },
   );
 
-  it('a lost result (tab closed) only blocks until the lock expires', async () => {
+  it.each([
+    ['the first sync ever', false],
+    ['a sync 6 hours after a success', true],
+  ])('a lost result (tab closed) counts as an attempt: no retry within 1 hour — %s (M10 review)', async (_, synced) => {
+    if (synced) await sync(okResult([input()]));
+    const start = T0 + (synced ? 6 * HOUR : 0);
+    vi.setSystemTime(start);
     expect((await ask(page())).sync).toBe(true);
-    vi.setSystemTime(T0 + 2 * MIN - 1);
+    // 鎖 2 分鐘就過期，但請求可能已經送出：照樣等滿 1 小時
+    for (const wait of [2 * MIN - 1, 2 * MIN, HOUR - 1]) {
+      vi.setSystemTime(start + wait);
+      expect(await ask(page()), String(wait)).toEqual({ sync: false });
+    }
+    vi.setSystemTime(start + HOUR);
+    const s = page();
+    const r = await ask(s);
+    expect(r.sync).toBe(true);
+    // 收到結果之後回到 6 小時一次
+    expect(await report(s, (r as { token: string }).token, okResult([input()]))).toEqual({ ok: true });
+    vi.setSystemTime(start + 7 * HOUR - 1);
     expect(await ask(page())).toEqual({ sync: false });
-    vi.setSystemTime(T0 + 2 * MIN);
+    vi.setSystemTime(start + 7 * HOUR);
     expect((await ask(page())).sync).toBe(true);
   });
 
@@ -741,6 +758,11 @@ describe('couponExpiring (§6)', () => {
     await writeStore({ settings });
     await track();
     await sync(okResult([soon]));
+    expect(await readRecentNotifications()).toHaveLength(0);
+    // 重新開啟：已經成立的不補發（F17）
+    settings.rules.couponExpiring = true;
+    await writeStore({ settings });
+    await checkExpiringCoupons();
     expect(await readRecentNotifications()).toHaveLength(0);
   });
 

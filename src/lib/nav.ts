@@ -17,12 +17,13 @@ export const NAV_URLS = {
 } as const satisfies Record<string, DlsiteNavUrl>;
 export type NavName = keyof typeof NAV_URLS;
 
-export type ExtPage = 'dashboard' | 'lookup' | 'planner';
+export type ExtPage = 'dashboard' | 'lookup' | 'planner' | 'options';
 
 const EXT_PAGE_PATHS = {
   dashboard: '/dashboard.html',
   lookup: '/lookup.html',
   planner: '/planner.html',
+  options: '/options.html',
 } as const satisfies Record<ExtPage, string>;
 
 /**

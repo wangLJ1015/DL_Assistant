@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { lastAvailableAt, ownTrend, shouldSuggestWait, WAIT_SUGGEST_MIN_DISCOUNT_DAYS } from '../src/lib/history';
-import type { PriceLogEntry } from '../src/lib/models';
+import { dlwatcherPausedSince, lastAvailableAt, ownTrend, shouldSuggestWait, WAIT_SUGGEST_MIN_DISCOUNT_DAYS } from '../src/lib/history';
+import { defaultSettings, type PriceLogEntry } from '../src/lib/models';
 
 function log(partial: Partial<PriceLogEntry> & { at: string; lastSeenAt: string; price?: number }): PriceLogEntry {
   return {
@@ -14,6 +14,15 @@ function log(partial: Partial<PriceLogEntry> & { at: string; lastSeenAt: string;
     ...(partial.status ? { status: partial.status } : {}),
   };
 }
+
+describe('§3.6 dlwatcherPausedSince（「重新開啟」的提示）', () => {
+  const at = '2026-12-01T00:00:00.000Z';
+  it('自動暫停、而且使用者沒有自己關閉時才顯示', () => {
+    expect(dlwatcherPausedSince(defaultSettings())).toBeUndefined();
+    expect(dlwatcherPausedSince({ ...defaultSettings(), dlwatcherAutoPausedAt: at })).toBe(at);
+    expect(dlwatcherPausedSince({ ...defaultSettings(), dlwatcherAutoPausedAt: at, dlwatcherEnabled: false })).toBeUndefined();
+  });
+});
 
 describe('§6.2 shouldSuggestWait（等待建議）', () => {
   it('現價比史低高、而且一年超過 150 天在打折 → true', () => {

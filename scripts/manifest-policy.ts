@@ -22,6 +22,9 @@ export const DEV_MANIFEST_CSP = MANIFEST_CSP.replace(
 
 export const MINIMUM_CHROME_VERSION = '120';
 
+/** 設定頁（F17）。WXT 依 src/entrypoints/options/ 與其中的 manifest.open_in_tab 產生。 */
+export const MANIFEST_OPTIONS_UI = { page: 'options.html', open_in_tab: true } as const;
+
 export const CONTENT_SCRIPT_MATCHES = ['https://www.dlsite.com/*'] as const;
 /**
  * §3.2.5：結帳、付款、帳號相關頁面不注入 content script（2026-11-23 實測的路徑，§10.3）。

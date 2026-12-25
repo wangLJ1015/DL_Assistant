@@ -7,6 +7,14 @@ export function isDlwatcherActive(s: Settings): boolean {
   return s.dlwatcherEnabled && s.dlwatcherAutoPausedAt === undefined;
 }
 
+/**
+ * 要不要顯示「DLWatcher 似乎已停止服務」與「重新開啟」（§3.6）。使用者自己關閉時不顯示：
+ * 「重新開啟」只清掉自動暫停，不會打開使用者關掉的開關，按了像是有效其實沒有（M10 審查）。
+ */
+export function dlwatcherPausedSince(s: Settings): string | undefined {
+  return s.dlwatcherEnabled ? s.dlwatcherAutoPausedAt : undefined;
+}
+
 export interface OwnLowest {
   price: number;
   /** 這個價格那一筆紀錄的期間（第一次查到 → 最後一次查到）。 */

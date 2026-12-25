@@ -122,6 +122,13 @@ describe('message schemas', () => {
     expect(extMessageSchema.safeParse(msg).success).toBe(false);
   });
 
+  it('setSettings accepts only the rules to change (v0.32)', () => {
+    const msg = { type: 'setSettings', partial: { rules: { sale: false } } };
+    expect(extMessageSchema.parse(msg)).toEqual(msg);
+    for (const rules of [{ sale: 'no' }, { deeper: true }, { sale: false, x: 1 }, null])
+      expect(extMessageSchema.safeParse({ type: 'setSettings', partial: { rules } }).success, JSON.stringify(rules)).toBe(false);
+  });
+
   it('setSettings rejects extra and background-only fields', () => {
     const ok = {
       type: 'setSettings',
@@ -135,9 +142,9 @@ describe('message schemas', () => {
       { checkIntervalHours: 0 },
       { checkIntervalHours: 25 },
       { checkIntervalHours: 1.5 },
-      { rules: { sale: true } },
       { rules: { sale: true, target: true, lowest: true, ending: true, couponExpiring: true, deeper: true } },
-      { __proto__: { checkIntervalHours: 1 }, x: 1 },
+      // 物件字面寫 __proto__ 是設定原型，不是欄位；要用 JSON.parse 才會有這個名稱的欄位
+      JSON.parse('{ "__proto__": { "checkIntervalHours": 1 } }') as object,
     ]) {
       expect(extMessageSchema.safeParse({ type: 'setSettings', partial }).success, JSON.stringify(partial)).toBe(false);
     }

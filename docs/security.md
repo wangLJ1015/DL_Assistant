@@ -57,7 +57,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 - `syncNow` 的檢查分不出 background 和擴充功能頁面：Chrome 159 實測，擴充功能頁面用 `tabs.sendMessage` 送給 content script 的訊息同樣沒有 `sender.tab`。一般網頁與 content script 都呼叫不到 `tabs.sendMessage`；而且 `syncNow` 只會讓 content script 再問一次，能不能略過 6 小時只看 background 自己記下的 `pendingManual`（§5.4）。所以不影響安全（v0.21）。
 - 匯出是讀取：擴充功能頁面直接讀 storage 組成檔案，不經過訊息。
 - **訊息參數的驗證**（每種訊息都有 `.strict()` 的 zod schema）：
-  - `setSettings {partial}` 只接受使用者可編輯的欄位：`checkIntervalHours`（1～24 的整數）、`dlwatcherEnabled`、`usePointPaymentMethod`、`treatUnknownDiscountedAsUsable`、`hideTitlesInNotifications`、`showBadge`、`rules`（5 個布林，也是 strict）。`dlwatcherAutoPausedAt` 只由 background 與 `resumeDlwatcher` 改，`reservedCouponKeys` 只由 `setCouponReserved` 改。改 `checkIntervalHours` 時重建 alarm。
+  - `setSettings {partial}` 只接受使用者可編輯的欄位：`checkIntervalHours`（1～24 的整數）、`dlwatcherEnabled`、`usePointPaymentMethod`、`treatUnknownDiscountedAsUsable`、`hideTitlesInNotifications`、`showBadge`、`rules`（5 個布林，也是 strict；v0.32 起只送要改的那幾條，background 合併進現有的設定）。`dlwatcherAutoPausedAt` 只由 background 與 `resumeDlwatcher` 改，`reservedCouponKeys` 只由 `setCouponReserved` 改。改 `checkIntervalHours` 時重建 alarm。
   - `setTarget {id, price?}`：`id` 必須在追蹤清單裡，`price` 用 `intIn(0, 1_000_000)`。
   - `setCouponReserved {key, reserved}`：`key` 必須是目前 `coupons` 裡的 key，長度 ≤ 300。
   - `recheck {ids}`：`ids` 都必須在追蹤清單裡，否則回 `{ ok: false, reason: 'notTracked' }`；有暫停中的作品回 `'paused'`。全部都在 10 分鐘冷卻內時回 `'cooldown'`；這次排不到（商品 API 在退避、這次喚醒的時間用完）時回 `'backoff'` 或 `'queued'`，作品留在佇列稍後自動查價，冷卻還回去（沒有送出請求就不算用掉）。
@@ -140,7 +140,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 - **收到 `badgeInfo` 的回覆、而且頁面 `load` 之後（最多等 5 秒）才插入徽章**（v0.19；v0.18 以前寫「先顯示空的外框」）。理由：DLsite 是 Vue（Nuxt）頁面，hydration 之前插入的元素可能被移除；關閉徽章時頁面上完全不出現任何元素。代價是頁面看得到徽章出現的時間，所以 background 不論有沒有追蹤都讀同樣的資料再回覆。
 - 頁面重新渲染、把徽章移除時補回去，最多 10 次（頁面腳本刻意一直移除時不和它搶）。沒有價格區塊的頁面（發售預告頁）不顯示徽章。
 - 從作品頁按「加入追蹤」的作品，`source: 'page'`、`autoAdded: true`，追蹤清單顯示「從作品頁加入」並可一鍵移除（頁面可以把徽章移到你下一次點擊的位置，讓你誤按）。
-- 設定提供「在作品頁顯示徽章」開關（`Settings.showBadge`；目前在 popup 的設定區）。
+- 設定提供「在作品頁顯示徽章」開關（`Settings.showBadge`；在 popup 的「常用設定」與設定頁）。
 
 #### 3.2.6 頁面文字解析
 - 只用 `selectors.ts` 裡的選擇器讀取特定元素，不讀 `document.body.innerText`／`outerHTML`，不把整段頁面文字送給 background（頁面上有帳號 email 等個人資料）。
@@ -229,7 +229,8 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
   "content_security_policy": {
     "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; img-src 'self' https://img.dlsite.jp data:; connect-src 'self' https://www.dlsite.com/maniax/product/info/ajax https://dlwatcher.com/product/; style-src 'self'; font-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'"
   },
-  "externally_connectable": { "ids": [], "matches": [] }
+  "externally_connectable": { "ids": [], "matches": [] },
+  "options_ui": { "page": "options.html", "open_in_tab": true }
 }
 ```
 - `minimum_chrome_version: "120"`：規格依賴 `MessageSender.documentId`／`documentLifecycle`（Chrome 106）、`storage.session` 10 MB（Chrome 112）、`alarms` 最短 30 秒（Chrome 120）。舊版 Chrome 上，§3.2.4 的 `documentLifecycle` 檢查會靜默跳過、`drain` alarm 會被拉長。
@@ -243,6 +244,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 - CSP 依 Chrome 文件也適用於 service worker，所以 `connect-src` 同時擋住 background 對白名單以外的連線。MV3 的最低要求是 `script-src 'self' 'wasm-unsafe-eval'; object-src 'self';`，這裡不含 `'wasm-unsafe-eval'`，比最低要求更嚴格。
 - `web_accessible_resources`：**不宣告**。徽章圖示用 inline SVG，樣式是 content script 自己放進 shadow root 的 `<style>` 文字（§3.2.5），擴充功能的 HTML 頁面一律不列。`check-manifest` 檢查輸出的 manifest 沒有這個欄位（任何網站都能用這些檔案偵測使用者是否安裝本擴充功能）。
 - `externally_connectable` 的 `ids`、`matches` 留空，依 Chrome 文件代表沒有任何擴充功能或網頁能連線。
+- `options_ui`（v0.32）：設定頁，開在分頁裡。不增加任何權限，也不會讓網頁讀得到 `options.html`（沒有列在 `web_accessible_resources`）。`check-manifest` 確認值完全一致，而且沒有舊的 `options_page`。
 - 右鍵選單：`chrome.contextMenus.create` 設定 `contexts: ['link']`、`documentUrlPatterns: ['https://www.dlsite.com/*']`、`targetUrlPatterns: ['https://www.dlsite.com/*/work/=/product_id/*']`。只查史低，不自動加入追蹤，也絕不 fetch `linkUrl` 本身。
 - F13 的小視窗由 `lib/nav.ts` 用 `chrome.windows.create({ type: 'popup', url: 'lookup.html?id=…', width: 420, height: 520 })` 開啟，作品編號依 §3.2.2 驗證後才放進查詢參數；`lookup.html` 讀取參數時再驗證一次，並要求 `searchParams.getAll('id').length === 1`。
 - 這整條 CSP 被 Chrome 157 接受並生效：`<form>` 送出、外部 CSS、`img.dlsite.jp` 以外的圖片、對 `/home/mypage/coupon` 的 fetch 都被擋，service worker 對白名單外路徑的 fetch 也被擋（M1，`tests/e2e/verify-m1.ts`）。

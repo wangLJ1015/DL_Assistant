@@ -8,8 +8,8 @@ const FIXTURE = readFileSync(resolve(import.meta.dirname, 'fixtures/product-info
 const apiGet = vi.fn();
 vi.mock('../src/lib/api/endpoints', () => ({ apiGet: (...args: unknown[]) => apiGet(...args) }));
 
-const { refreshPrices, trackItem, untrackItem, updateSettings } = await import('../src/lib/tracking');
-const { __setTimingForTest, whenIdle } = await import('../src/lib/queue');
+const { newTrackedItem, refreshPrices, resumeDlwatcher, trackItem, untrackItem, updateSettings } = await import('../src/lib/tracking');
+const { __setTimingForTest, ALARM_CHECK, ensureSchedule, whenIdle } = await import('../src/lib/queue');
 const { emptyQueues, readBackoff, readItems, readQueues, readSettings, readSnapshots, writeStore } = await import('../src/lib/storage');
 
 // 商品 API 回 fixture；DLWatcher 回 404（這個檔案只測商品 API）。
@@ -183,7 +183,51 @@ describe('untrack / settings', () => {
   it('merges a settings partial', async () => {
     await updateSettings({ checkIntervalHours: 2 });
     expect((await readSettings()).checkIntervalHours).toBe(2);
+    // 只改有送的規則，其他的不動；同時送兩則也不會互相蓋掉（v0.32）
+    await Promise.all([updateSettings({ rules: { sale: false } }), updateSettings({ rules: { ending: false } })]);
+    const s = await readSettings();
+    expect(s.rules).toEqual({ sale: false, target: true, lowest: true, ending: false, couponExpiring: true });
+    expect(s.checkIntervalHours).toBe(2);
     expect((await readSettings()).dlwatcherEnabled).toBe(true);
+  });
+});
+
+describe('steps after the settings are saved (M10 review)', () => {
+  const failOnce = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a failing alarm does not turn a saved change into a failure; the next service worker start rebuilds it', async () => {
+    const log = failOnce();
+    await ensureSchedule();
+    vi.spyOn(fakeBrowser.alarms, 'create').mockRejectedValueOnce(new Error('alarms'));
+    expect(await updateSettings({ checkIntervalHours: 2 })).toEqual({ ok: true });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect((await readSettings()).checkIntervalHours).toBe(2);
+    expect(await fakeBrowser.alarms.get(ALARM_CHECK)).toMatchObject({ periodInMinutes: 360 });
+    await ensureSchedule();
+    expect(await fakeBrowser.alarms.get(ALARM_CHECK)).toMatchObject({ periodInMinutes: 120 });
+  });
+
+  it.each([
+    ['dlwatcherEnabled', { dlwatcherEnabled: false }, () => updateSettings({ dlwatcherEnabled: true })],
+    ['resumeDlwatcher', { dlwatcherAutoPausedAt: '2026-12-01T00:00:00.000Z' }, () => resumeDlwatcher()],
+  ])('a failing refill of the DLWatcher queue does not either: %s', async (_, before, act) => {
+    await writeStore({ items: new Map([['RJ01014447', newTrackedItem('RJ01014447', 'manual')]]) });
+    await writeStore({ settings: { ...(await readSettings()), ...before } });
+    const log = failOnce();
+    const set = fakeBrowser.storage.local.set.bind(fakeBrowser.storage.local);
+    vi.spyOn(fakeBrowser.storage.local, 'set').mockImplementation(async (v: Record<string, unknown>) => {
+      if ('queues' in v) throw new Error('quota');
+      return set(v);
+    });
+    expect(await act()).toEqual({ ok: true });
+    expect(log).toHaveBeenCalled();
+  });
+
+  it('still reports a failure when the settings themselves cannot be written', async () => {
+    vi.spyOn(fakeBrowser.storage.local, 'set').mockRejectedValueOnce(new Error('quota'));
+    await expect(updateSettings({ showBadge: false })).rejects.toThrow('quota');
+    expect((await readSettings()).showBadge).toBe(true);
   });
 });
 

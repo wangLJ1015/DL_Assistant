@@ -3,6 +3,7 @@ import { browser } from 'wxt/browser';
 import { CouponPanel } from '../../components/CouponPanel';
 import { NavLink } from '../../components/NavLink';
 import { LookupPanel, useIsTracked } from '../../components/LookupPanel';
+import { BadgeToggle, DlwatcherPausedNotice, DlwatcherToggle } from '../../components/SettingToggle';
 import { TwdPrice } from '../../components/TwdPrice';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
@@ -21,9 +22,9 @@ import { isOnSale } from '../../lib/rules';
 import { jstDate, localDate, localMonthDayTime, nowIso } from '../../lib/dates';
 import { countPriced, endsSoon, findDeals, type DealTag } from '../../lib/deals';
 import { extPageUrl, openTab } from '../../lib/nav';
-import { reasonText, send } from '../../lib/ext-client';
+import { reasonText, send, SETTINGS_TIMEOUT_MS } from '../../lib/ext-client';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
-import { summarizeLowest } from '../../lib/history';
+import { dlwatcherPausedSince, summarizeLowest } from '../../lib/history';
 import { NOTICE_LABELS } from '../../lib/notify';
 import {
   readDailyAutoAdd,
@@ -254,59 +255,23 @@ function ActiveWork({ id }: { id: string }) {
   );
 }
 
-/** DLWatcher 開關與說明（§3.3），被自動暫停時顯示重新開啟（§3.6）。 */
-function DlwatcherSettings({ settings, onError }: { settings: Settings; onError: (reason: string) => void }) {
+/** 常用的兩個開關與說明（§3.3），DLWatcher 被自動暫停時顯示重新開啟（§3.6）。全部的設定在設定頁（F17）。 */
+function QuickSettings({ settings, onError }: { settings: Settings; onError: (reason: string) => void }) {
   const [busy, setBusy] = useState(false);
   const run = async (msg: ExtMessage) => {
     setBusy(true);
-    const r = await send(msg);
+    const r = await send(msg, SETTINGS_TIMEOUT_MS);
     setBusy(false);
     if (!r.ok) onError(r.reason);
   };
+  const change = (partial: Partial<Settings>) => void run({ type: 'setSettings', partial });
+  const pausedAt = dlwatcherPausedSince(settings);
   return (
-    <details className="mt-3 border-t border-gray-200 pt-2" open={settings.dlwatcherAutoPausedAt !== undefined}>
-      <summary className="cursor-pointer text-xs text-gray-600">設定</summary>
-      {settings.dlwatcherAutoPausedAt && (
-        <p role="status" className="mt-2 rounded bg-amber-100 px-2 py-1 text-xs text-amber-900" data-testid="dlwatcher-paused">
-          DLWatcher 似乎已停止服務，已改用自己的紀錄（{localDate(settings.dlwatcherAutoPausedAt)} 自動暫停）。
-          <button
-            type="button"
-            className="ml-1 text-blue-700 underline"
-            disabled={busy}
-            onClick={() => void run({ type: 'resumeDlwatcher' })}
-          >
-            重新開啟
-          </button>
-        </p>
-      )}
-      <label className="mt-2 flex items-start gap-2 text-xs">
-        <input
-          type="checkbox"
-          data-testid="dlwatcher-enabled"
-          checked={settings.dlwatcherEnabled}
-          disabled={busy}
-          onChange={(e) => void run({ type: 'setSettings', partial: { dlwatcherEnabled: e.target.checked } })}
-        />
-        <span>
-          使用 DLWatcher 的史低與價格走勢
-          <span className="block text-gray-500">
-            只有你按「查史低」或作品在追蹤清單裡時，才會把作品編號送給 DLWatcher。關閉後只用自己的查價紀錄。
-          </span>
-        </span>
-      </label>
-      <label className="mt-2 flex items-start gap-2 text-xs">
-        <input
-          type="checkbox"
-          data-testid="show-badge"
-          checked={settings.showBadge}
-          disabled={busy}
-          onChange={(e) => void run({ type: 'setSettings', partial: { showBadge: e.target.checked } })}
-        />
-        <span>
-          在 DLsite 作品頁顯示史低徽章與「查史低」按鈕
-          <span className="block text-gray-500">重新整理作品頁後生效。徽章只用本機資料，按「查史低」才會連線查詢。</span>
-        </span>
-      </label>
+    <details className="mt-3 border-t border-gray-200 pt-2 text-xs" open={pausedAt !== undefined}>
+      <summary className="cursor-pointer text-gray-600">常用設定</summary>
+      {pausedAt && <DlwatcherPausedNotice since={pausedAt} disabled={busy} onResume={() => void run({ type: 'resumeDlwatcher' })} />}
+      <DlwatcherToggle settings={settings} disabled={busy} onChange={change} />
+      <BadgeToggle settings={settings} disabled={busy} onChange={change} />
     </details>
   );
 }
@@ -423,6 +388,13 @@ export function App() {
           >
             開啟儀表板
           </button>
+          <button
+            type="button"
+            className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
+            onClick={() => void openTab(extPageUrl('options'))}
+          >
+            設定
+          </button>
         </div>
       </div>
       {dbOutdated && (
@@ -511,7 +483,7 @@ export function App() {
       </ul>
       {data && data.items.length === 0 && <p className="mt-3 text-gray-500">還沒有追蹤任何作品。</p>}
       <CouponPanel />
-      {data && <DlwatcherSettings settings={data.settings} onError={(r) => setError(reasonText(r) ?? null)} />}
+      {data && <QuickSettings settings={data.settings} onError={(r) => setError(reasonText(r) ?? null)} />}
     </main>
   );
 }
