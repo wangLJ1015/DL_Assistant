@@ -5,6 +5,7 @@ import { lookupErrorText } from '../../content/badge-text';
 import { readAllHistory, readAllPriceLogs } from '../../lib/db';
 import { isoToMs } from '../../lib/dates';
 import { sendLookup } from '../../lib/ext-client';
+import { hasOtherPrice } from '../../lib/deals';
 import { isDlwatcherActive, shouldSuggestWait, summarizeLowest, type LowestSummary } from '../../lib/history';
 import type { LookupReply } from '../../lib/messages';
 import type { HistoryRecord, LastCart, PriceLogEntry, PriceSnapshot, Settings, TrackedItem } from '../../lib/models';
@@ -69,6 +70,8 @@ export interface WorkView {
   /** 還沒有價格時是 undefined（查詢中或查不到）。 */
   snapshot: PriceSnapshot | undefined;
   lowest: LowestSummary;
+  /** 有 DLWatcher 的史低，或自己的紀錄裡有別的價格；否則「最低」只是在和自己比（§2 F15）。 */
+  comparable: boolean;
   /** §12.4「建議等特價」，和儀表板的等待建議同一個判斷（§6.2）。 */
   suggestWait: boolean;
 }
@@ -79,7 +82,8 @@ export function toWorkView(id: string, data: PlannerData, lookup: LookupReply | 
   // 追蹤中的用本機資料；沒有追蹤（或追蹤了但還沒有價格）的用查詢結果
   const snapshot = (item && data.snapshots.get(id)) ?? looked?.snapshot;
   const history = data.histories.get(id) ?? looked?.history ?? undefined;
-  const lowest = summarizeLowest(history, data.logs.get(id) ?? [], data.settings);
+  const log = data.logs.get(id) ?? [];
+  const lowest = summarizeLowest(history, log, data.settings);
   return {
     id,
     title: item?.title || looked?.work.title || id,
@@ -89,6 +93,7 @@ export function toWorkView(id: string, data: PlannerData, lookup: LookupReply | 
     paused: item?.paused === true,
     snapshot,
     lowest,
+    comparable: lowest.dlwatcher !== undefined || (snapshot !== undefined && hasOtherPrice(snapshot, log)),
     suggestWait:
       snapshot !== undefined &&
       snapshot.available &&

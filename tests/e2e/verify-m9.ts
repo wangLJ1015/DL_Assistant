@@ -362,12 +362,21 @@ async function main() {
     const lookup = await openTab(`${EXT}/lookup.html?id=${LOOKED_UP}`);
     await until(lookup, `document.querySelector('[data-testid="twd-price"]')`, 'TWD price in lookup');
     const lookupTwd = await text(lookup, '[data-testid="lookup-price"] [data-testid="twd-price"]');
-    await setLocal(popup, { lastCart: { ids: [workId(1)], at: at(-1000) } });
+    await setLocal(popup, { lastCart: { ids: [1, 2, 6, 7].map(workId), at: at(-1000) } });
     const planner = await openTab(`${EXT}/planner.html`);
     await until(planner, `document.querySelector('[data-testid="add-cart"]')`, 'planner page');
     await click(planner, '[data-testid="add-cart"]');
     await until(planner, `document.querySelector('[data-testid="twd-price"]')`, 'TWD price in planner');
     const plannerTwd = await text(planner, `[data-testid="selected-works"] [data-work-id="${workId(1)}"] [data-testid="twd-price"]`);
+    const planLow = [1, 2, 6, 7].map((n) => text(planner, `[data-work-id="${workId(n)}"] [data-testid="work-lowest"]`));
+    const planLowest = await Promise.all(planLow);
+    record(
+      '試算頁：沒有 DLWatcher 資料時寫「現價是追蹤以來最低」，只有這段優惠的紀錄時不寫（§2 F15）',
+      ['現價高 ¥100', '現價是追蹤以來最低', '還沒有別的價格可以比', '（DLWatcher），現價就是史低'].every((t, i) =>
+        planLowest[i]!.endsWith(t),
+      ),
+      planLowest.join(' | '),
+    );
     record(
       '台幣參考價：臨時查詢與試算頁的作品清單也顯示（F11）',
       lookupTwd === '約 NT$288' && plannerTwd === '約 NT$208',
