@@ -2,6 +2,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { SyncStatus, useCoupons, type CouponData } from '../../components/CouponPanel';
 import { NavLink } from '../../components/NavLink';
+import { TwdPrice } from '../../components/TwdPrice';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import { COUPON_EXPIRING_WITHIN_MS } from '../../lib/coupons/expiring';
@@ -448,6 +449,7 @@ function PriceLine({ view, nowMs, loading, error }: { view: WorkView; nowMs: num
           {s.discountEnd && `，${localMonthDayTime(s.discountEnd)} 截止`}
         </span>
       )}
+      <TwdPrice snapshot={s} className="ml-1 text-gray-500" />
       <span className="ml-3" data-testid="work-lowest">
         {best === undefined
           ? '還沒有史低資料'

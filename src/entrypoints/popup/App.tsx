@@ -3,6 +3,7 @@ import { browser } from 'wxt/browser';
 import { CouponPanel } from '../../components/CouponPanel';
 import { NavLink } from '../../components/NavLink';
 import { LookupPanel, useIsTracked } from '../../components/LookupPanel';
+import { TwdPrice } from '../../components/TwdPrice';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import { isWorkId, workIdFromUrl } from '../../lib/ids';
@@ -12,16 +13,27 @@ import {
   type HistoryRecord,
   type PriceLogEntry,
   type PriceSnapshot,
+  type RecentNotification,
   type Settings,
   type TrackedItem,
 } from '../../lib/models';
 import { isOnSale } from '../../lib/rules';
-import { jstDate, localDate, nowIso } from '../../lib/dates';
+import { jstDate, localDate, localMonthDayTime, nowIso } from '../../lib/dates';
+import { countPriced, endsSoon, findDeals, type DealTag } from '../../lib/deals';
 import { extPageUrl, openTab } from '../../lib/nav';
 import { reasonText, send } from '../../lib/ext-client';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
 import { summarizeLowest } from '../../lib/history';
-import { readDailyAutoAdd, readItems, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
+import { NOTICE_LABELS } from '../../lib/notify';
+import {
+  readDailyAutoAdd,
+  readItems,
+  readRecentNotifications,
+  readSettings,
+  readSnapshots,
+  readStorageLock,
+  STORAGE_KEYS,
+} from '../../lib/storage';
 
 interface Data {
   items: TrackedItem[];
@@ -32,6 +44,7 @@ interface Data {
   logs: Map<string, PriceLogEntry[]>;
   /** 今天因為上限沒有自動加入的件數（§3.2.4）。 */
   autoAddSkipped: number;
+  recent: RecentNotification[];
 }
 
 /** 這些 key 變動時重新讀取。IndexedDB 沒有變動事件：background 每處理完一件就會寫回 queues，跟著重讀。 */
@@ -41,6 +54,7 @@ const WATCHED_KEYS = [
   STORAGE_KEYS.dailyAutoAdd,
   STORAGE_KEYS.settings,
   STORAGE_KEYS.queues,
+  STORAGE_KEYS.recentNotifications,
 ] as const;
 
 /** 擴充功能頁面直接讀 storage，並用 onChanged 更新（§4.2）。 */
@@ -53,13 +67,14 @@ function useTrackedData(): { data: Data | null; dbOutdated: boolean } {
     let seq = 0;
     const load = async () => {
       const mine = ++seq;
-      const [items, snapshots, settings, daily, histories, logs] = await Promise.all([
+      const [items, snapshots, settings, daily, histories, logs, recent] = await Promise.all([
         readItems(),
         readSnapshots(),
         readSettings(),
         readDailyAutoAdd(jstDate(nowIso())),
         readAllHistory().catch(() => new Map<string, HistoryRecord>()),
         readAllPriceLogs().catch(() => new Map<string, PriceLogEntry[]>()),
+        readRecentNotifications().catch(() => [] as RecentNotification[]),
       ]);
       if (alive && mine === seq)
         setData({
@@ -69,6 +84,7 @@ function useTrackedData(): { data: Data | null; dbOutdated: boolean } {
           histories,
           logs,
           autoAddSkipped: daily.skipped,
+          recent,
         });
     };
     void load();
@@ -125,6 +141,87 @@ function LowestCell({ id, data }: { id: string; data: Data }) {
         </div>
       )}
     </div>
+  );
+}
+
+const DEALS_SHOWN = 5;
+const RECENT_SHOWN = 3;
+const DEAL_TAG_TEXT: Record<DealTag, string> = { lowest: '史低', ownLowest: '追蹤以來最低', target: '低於目標價' };
+
+/** F9：目前有優惠的追蹤作品。完整的清單在下面和儀表板。 */
+function Deals({ data }: { data: Data }) {
+  const nowMs = Date.now();
+  const deals = findDeals(data.items, data.snapshots, data.histories, data.logs, data.settings, nowMs);
+  if (data.items.length === 0) return null;
+  const { priced, unpriced, paused } = countPriced(data.items, data.snapshots);
+  const none = priced > 0 ? '追蹤的作品目前沒有優惠' : unpriced > 0 ? '還沒有價格資料' : '追蹤的作品都已暫停';
+  const notes = [
+    ...(priced > 0 && unpriced > 0 ? [`${unpriced} 件還沒有價格資料`] : []),
+    ...(paused > 0 && priced + unpriced > 0 ? [`不含暫停追蹤的 ${paused} 件`] : []),
+  ];
+  return (
+    <section className="mb-3 rounded border border-gray-200 p-2" aria-label="目前有優惠的作品" data-testid="deals">
+      <h2 className="font-bold">{deals.length > 0 ? `${deals.length} 件追蹤作品有優惠` : none}</h2>
+      {deals.length > 0 && (
+        <ul className="mt-1 space-y-1">
+          {deals.slice(0, DEALS_SHOWN).map(({ item, snapshot: s, tags }) => (
+            <li key={item.id} data-deal-id={item.id}>
+              <WorkLink site={item.site} id={item.id} className="line-clamp-1 text-blue-700 hover:underline">
+                {item.title || item.id}
+              </WorkLink>
+              <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-gray-600">
+                <span className="text-sm font-bold text-red-600">{yen(s.price)}</span>
+                {isOnSale(s, nowMs) && <span>{s.discountRate}% OFF</span>}
+                {tags.map((t) => (
+                  <span key={t} className="rounded bg-red-50 px-1 text-red-700">
+                    {DEAL_TAG_TEXT[t]}
+                  </span>
+                ))}
+                {isOnSale(s, nowMs) && s.discountEnd && (
+                  <span className={endsSoon(s, nowMs) ? 'font-bold text-amber-800' : ''}>{localMonthDayTime(s.discountEnd)} 截止</span>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {deals.length > DEALS_SHOWN && (
+        <p className="mt-1 text-xs text-gray-500">還有 {deals.length - DEALS_SHOWN} 件，見下面的清單或儀表板</p>
+      )}
+      {notes.length > 0 && <p className="mt-1 text-xs text-gray-500">{notes.join('；')}</p>}
+    </section>
+  );
+}
+
+/** F9：最近的通知；系統通知被 Windows 擋掉時也看得到（§6.2）。全部的在儀表板。 */
+function RecentNotices({ recent }: { recent: RecentNotification[] }) {
+  if (recent.length === 0) return null;
+  return (
+    <section className="mb-3 rounded border border-gray-200 p-2" aria-label="最近的通知" data-testid="popup-recent">
+      <h2 className="font-bold">最近的通知</h2>
+      <ul className="mt-1 space-y-1">
+        {recent.slice(0, RECENT_SHOWN).map((n) => (
+          <li key={n.notificationId} className="text-xs">
+            <div className="flex items-baseline justify-between gap-2 text-gray-500">
+              <span>
+                {n.rules.map((r) => NOTICE_LABELS[r]).join('、')}・{localMonthDayTime(n.at)}
+              </span>
+              {n.ids.length > 0 && (
+                <button
+                  type="button"
+                  className="shrink-0 text-blue-700 hover:underline"
+                  onClick={() => void openTab(extPageUrl('dashboard', { n: n.notificationId }))}
+                >
+                  在儀表板查看
+                </button>
+              )}
+            </div>
+            <p className="line-clamp-2 break-words whitespace-pre-line text-gray-700">{n.text}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1 text-xs text-gray-500">如果收不到通知，請確認 Windows 設定 → 系統 → 通知裡的 Google Chrome 已開啟。</p>
+    </section>
   );
 }
 
@@ -256,6 +353,7 @@ function PriceCell({ item, snap, checking, error, onRecheck }: PriceCellProps) {
           <s>{yen(snap.officialPrice)}</s> {snap.discountRate}% OFF
         </span>
       )}
+      <TwdPrice snapshot={snap} className="ml-1 text-xs text-gray-500" />
     </span>
   );
 }
@@ -338,6 +436,8 @@ export function App() {
         </p>
       )}
       {activeWorkId && <ActiveWork id={activeWorkId} />}
+      {data && <Deals data={data} />}
+      {data && <RecentNotices recent={data.recent} />}
       <div className="flex gap-2">
         <input
           className="flex-1 rounded border border-gray-300 px-2 py-1 font-mono"

@@ -100,6 +100,19 @@ export async function readItems(): Promise<Map<string, TrackedItem>> {
   return toValidatedMap(got[STORAGE_KEYS.items], trackedItemSchema);
 }
 
+/**
+ * 匯出用（§3.7）：和 readItems() 相同，另外回報有幾件讀不出來。
+ * 整份不是陣列時丟例外；沒有這個 key 是還沒有追蹤任何作品。
+ */
+export async function readItemsForExport(): Promise<{ items: Map<string, TrackedItem>; unreadable: number }> {
+  const got = await browser.storage.local.get(STORAGE_KEYS.items);
+  const raw: unknown = got[STORAGE_KEYS.items];
+  if (raw === undefined) return { items: new Map(), unreadable: 0 };
+  if (!Array.isArray(raw)) throw new Error('追蹤清單的格式不對');
+  const items = toValidatedMap(raw, trackedItemSchema);
+  return { items, unreadable: raw.length - items.size };
+}
+
 export async function readSnapshots(): Promise<Map<string, PriceSnapshot>> {
   const got = await browser.storage.local.get(STORAGE_KEYS.snapshots);
   return toValidatedMap(got[STORAGE_KEYS.snapshots], priceSnapshotSchema);

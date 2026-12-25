@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
 import { CouponPanel } from '../../components/CouponPanel';
+import { ExportButton } from '../../components/ExportButton';
+import { TwdPrice } from '../../components/TwdPrice';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import type { ExtMessage } from '../../lib/messages';
@@ -237,13 +239,16 @@ export function App() {
     <main className="mx-auto max-w-5xl p-4 text-sm text-gray-900">
       <div className="mb-3 flex items-center justify-between">
         <h1 className="text-lg font-bold">DL_Assistant 儀表板</h1>
-        <button
-          type="button"
-          className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
-          onClick={() => void openTab(extPageUrl('planner'))}
-        >
-          購買試算
-        </button>
+        <div className="flex gap-1">
+          <button
+            type="button"
+            className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
+            onClick={() => void openTab(extPageUrl('planner'))}
+          >
+            購買試算
+          </button>
+          <ExportButton />
+        </div>
       </div>
 
       {dbOutdated && <Banner tone="warn">擴充功能已更新，請重新整理這個頁面。</Banner>}
@@ -413,7 +418,10 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
         </td>
         <td className="p-2">
           {snap?.available ? (
-            <span className={onSale ? 'font-bold text-red-600' : 'font-bold'}>{yen(snap.price)}</span>
+            <>
+              <span className={onSale ? 'font-bold text-red-600' : 'font-bold'}>{yen(snap.price)}</span>
+              <TwdPrice snapshot={snap} className="block text-xs whitespace-nowrap text-gray-500" />
+            </>
           ) : snap ? (
             <span className="text-gray-500">查不到（上次 {yen(snap.price)}）</span>
           ) : misses > 0 ? (

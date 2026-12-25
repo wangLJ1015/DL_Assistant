@@ -12,6 +12,7 @@ import type { LookupReply } from '../lib/messages';
 import type { PriceLogEntry } from '../lib/models';
 import { isOnSale } from '../lib/rules';
 import { readItems, STORAGE_KEYS } from '../lib/storage';
+import { TwdPrice } from './TwdPrice';
 import { WorkImage } from './WorkImage';
 import { WorkLink } from './WorkLink';
 
@@ -106,6 +107,7 @@ function LookupResult({ id, r, log }: { id: string; r: LookupOk; log: PriceLogEn
                     <s>{yen(s.officialPrice)}</s> {s.discountRate}% OFF
                   </span>
                 )}
+                <TwdPrice snapshot={s} className="ml-1 text-xs text-gray-500" />
               </>
             ) : (
               <span className="text-gray-500">目前查不到（上次 {yen(s.price)}）</span>

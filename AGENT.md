@@ -15,8 +15,10 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | M5 儀表板（表格、走勢圖、等待建議、最近的通知、`dashboard.html?n=` 篩選、列內管理） | ✅ 完成，依審查修正（v0.18），PR #3 已合併；走勢圖用 Chart.js |
 | M6 作品頁徽章與臨時查詢（徽章、「查史低」、popup 查詢、右鍵選單與 `lookup.html`） | ✅ 完成，依審查修正（v0.20），PR #4 已合併 |
 | M7 優惠券同步（content script 呼叫優惠券 API、同步鎖、立即同步、到期提醒、儀表板的券清單） | ✅ 完成，依審查修正（v0.25），PR #5 已合併；還沒有用登入的帳號核對 |
-| M8 購買試算（分單＋用券最佳化、`planner.html`、比較表、「留著不用」） | ✅ 完成，依審查修正（v0.27），分支 `m8-planner`；還沒有用真的券、真的購物車金額核對 |
-| **M9** | **下一個要做的**（匯出與 popup 摘要）。完成標準見 SPEC.md §9 的 M9 列 |
+| M8 購買試算（分單＋用券最佳化、`planner.html`、比較表、「留著不用」） | ✅ 完成，依審查修正（v0.27），PR #6 已合併；還沒有用真的券、真的購物車金額核對 |
+| M9 匯出、台幣參考價、popup 的優惠摘要與最近的通知 | ✅ 完成，依審查修正（v0.29），分支 `m9-export-popup` |
+
+v1 的里程碑到 M9 為止；之後是 SPEC.md §9 的「第二階段（選做）」，要做哪一項由使用者決定。
 
 - 規格版本：看 SPEC.md 第 3 行；每一版改了什麼看 CHANGELOG.md 最上面幾條。
 - `main` 在 GitHub（`wangLJ1015/DL_Assistant`）。CI（`.github/workflows/ci.yml`）在 push 與 PR 時跑格式、lint、型別、單元測試、建置、manifest 檢查。
@@ -56,6 +58,7 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m5     # M5 實機驗證�
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m6     # M6 實機驗證（徽章與臨時查詢，約 1 分鐘，不連網；M6_SCREENSHOT=<資料夾> 另存畫面）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m7     # M7 實機驗證（優惠券同步，約 15 秒，不連網；M7_SCREENSHOT=<資料夾> 另存畫面）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m8     # M8 實機驗證（購買試算與 n=15 的計算時間，約 1 分鐘，不連網；M8_SCREENSHOT=<資料夾> 另存畫面）
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m9     # M9 實機驗證（匯出、台幣參考價、popup 摘要，約 15 秒，不連網；M9_SCREENSHOT=<資料夾> 另存畫面）
 node tests/e2e/check-context-menu.ts                           # 原生右鍵選單（Windows 桌面，會跳出 Chrome 視窗約 20 秒，不連網）
 ```
 
@@ -106,6 +109,7 @@ node tests/e2e/check-context-menu.ts                           # 原生右鍵選
 - **zod 4 的 `z.unknown()` 會要求鍵存在**：外部資料裡可以省略的欄位要寫 `.optional()`。
 - **加入追蹤**：每一種加入方式都要經過 `startTracking()`（它會先試 `adoptLookup()`），不要直接呼叫 `requestChecks()`。
 - **導覽**：開分頁、連結只能用 `lib/nav.ts`、`WorkLink`、`NavLink`（品牌型別 `DlsiteNavUrl`／`ExtPageUrl`）；圖片只能用 `WorkImage`。ESLint 強制。
+- **實機驗證抓 CSP 違規**（M9 審查）：要 `Log.enable` 並看 `Log.entryAdded` 的 `source: 'security'`；`Runtime.exceptionThrown` 與 console.error 都看不到。開了別的分頁之後，截圖與滑鼠點擊前要先 `Page.bringToFront`，否則背景分頁會一直等。
 - **日期**：只能在 `lib/dates.ts` 解析；DLsite 的時間是 JST、沒有年份（§5.5）。
 - **實機驗證**：Chrome 137 起正式版不支援 `--load-extension`，改用 CDP 的 `Extensions.loadUnpacked` 加 `--enable-unsafe-extension-debugging`。WXT 會在 `generateBundle` 之後再改寫檔案，需要最終檔案內容時用 `writeBundle`。
 - **`useEffect` 的箭頭函式要用大括號**（v0.22 踩到）：Chrome 159 的 `scrollIntoView()` 回傳 Promise，寫成 `useEffect(() => el.scrollIntoView())` 會被 React 當成清理函式呼叫，整頁當掉，而 TypeScript 看不出來。
@@ -139,12 +143,13 @@ src/lib/badge-info.ts, rate-limit.ts, context-menu.ts   badgeInfo 的回覆、�
 src/lib/coupons/                    優惠券（M7）：parse.ts（content script）、sync.ts（background）、eligibility.ts、expiring.ts、status.ts（純函式）
 src/lib/planner/                    購買試算（M8）：optimize.ts（DP，純函式）、candidates.ts（哪些券列入）、run.ts（要不要用 worker）、worker.ts
 src/lib/text.ts                     htmlToText（唯一用 DOMParser 的地方，content script 專用）
+src/lib/deals.ts, export.ts         popup 的優惠摘要、匯出檔的內容（M9，純函式）
 src/lib/rules.ts                    isOnSale、§6.1 通知規則引擎（純函式）
 src/lib/chart.ts                    走勢線段 → Chart.js 資料點與虛線旗標（純函式，不 import Chart.js）
 src/lib/notify.ts                   通知內容、chrome.notifications、點擊（§6.2）
 src/lib/ids.ts, nav.ts, selectors.ts, dates.ts, schema.ts
 src/lib/ext-client.ts               擴充功能頁面送訊息的共用函式
-src/components/                     WorkLink、NavLink、WorkImage、LookupPanel、CouponPanel
+src/components/                     WorkLink、NavLink、ExportButton（只有這三個可以寫 <a>）、WorkImage、TwdPrice、LookupPanel、CouponPanel
 scripts/manifest-policy.ts          權限、CSP、content script 設定的唯一來源
 scripts/check-manifest.ts           manifest 與打包結果檢查
 eslint.config.js                    安全規則（每條都有 lint fixture）
@@ -159,6 +164,7 @@ tests/e2e/                          CDP 實機驗證腳本
 - `limited_usage_count` 是已用次數還是剩餘次數還沒確認（planner.md §10.2 i），不能直接拿 `count >= limit` 當成用完。目前有次數上限的券照樣提醒、只寫出數字（v0.25，使用者決定）；使用者拿到這種券、比對用一次前後的數字之後，再改成用完就不提醒。
 - M7 的優惠券同步沒有用登入的帳號測過：要請使用者在自己的 Chrome 載入擴充功能，核對儀表板的券和「マイページ → クーポン管理」是否一致（verification.md「優惠券 API」）。不要為了核對去要使用者的登入資料，也不要打開 `/home/mypage/coupon`。
 - 購買試算的規則（planner.md §10.2）都還是預設值，沒有和 DLsite 購物車的金額比對過。最值得先確認的是 a（超過單價上限是不是整件不適用）、p（單價上限是不是只限同人作品）、b（沒寫清楚的券能不能用在特價中的作品）、h（整筆折抵券的門檻）。點數的算法也沒有核對過。
+- 規格寫了、但畫面上還沒有的設定（不屬於任何里程碑，M9 時發現）：查價週期、各種通知的開關、「通知不顯示作品名稱」（§6.2），以及 §3.3 要寫明的 DLsite 與頁面腳本能知道的事。`setSettings` 都已經支援，只缺介面。
 - 從 DLsite 購物車刪除作品**不會**取消追蹤：這是使用者確認過的行為（§2 F1），不是 bug。
 - 其他各里程碑的待確認項目見 `docs/verification.md` 裡的「未確認」。
 

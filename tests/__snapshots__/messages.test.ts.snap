@@ -907,6 +907,11 @@ exports[`message schemas > replies of badgeInfo and lookup are locked by snapsho
                 "minimum": 0,
                 "type": "integer",
               },
+              "priceTwd": {
+                "maximum": 1000000,
+                "minimum": 0,
+                "type": "integer",
+              },
             },
             "required": [
               "id",
