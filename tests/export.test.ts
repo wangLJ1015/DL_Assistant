@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fakeBrowser } from 'wxt/testing/fake-browser';
 import { readAllPriceLogs, readPriceLogsForExport } from '../src/lib/db';
-import { countPriced, endsSoon, findDeals } from '../src/lib/deals';
+import { countPriced, endsSoon, findDeals, hasOtherPrice } from '../src/lib/deals';
 import { buildExport, exportFileName, summarizeExport } from '../src/lib/export';
 import { readItemsForExport } from '../src/lib/storage';
 import {
@@ -209,6 +209,17 @@ describe('findDeals (F9)', () => {
     expect(run([item(1)], [snap(1)], [], [entry(1, -5 * HOUR, 1000)])).toEqual([[id(1)]]); // 沒有 episode：無從判斷
     // DLWatcher 的史低不受影響
     expect(run([item(1)], [snap(1, { episode })], [history(1, 1000)], first)).toEqual([[id(1), 'lowest']]);
+  });
+
+  it('hasOtherPrice: before this sale, or any different price when there is no sale', () => {
+    const sale = snap(1, { episode: { key: 'c', startedAt: at(-2 * HOUR) } });
+    expect(hasOtherPrice(sale, [entry(1, -2 * HOUR, 1000), entry(1, -HOUR, 900)])).toBe(false);
+    expect(hasOtherPrice(sale, [entry(1, -3 * HOUR, 1000)])).toBe(true);
+    const full = snap(1, { isDiscount: false, discountRate: 0 });
+    expect(hasOtherPrice(full, [])).toBe(false);
+    expect(hasOtherPrice(full, [entry(1, -9 * HOUR, 1000), entry(1, -HOUR, 1000)])).toBe(false);
+    expect(hasOtherPrice(full, [entry(1, -9 * HOUR, 1200), entry(1, -HOUR, 1000)])).toBe(true);
+    expect(hasOtherPrice(full, [{ ...entry(1, -9 * HOUR, 1200), status: 'unavailable' }])).toBe(false);
   });
 
   it('below the recorded lowest is still the lowest; a full price equal to the lowest is not tagged', () => {

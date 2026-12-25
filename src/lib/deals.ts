@@ -43,7 +43,7 @@ export function findDeals(
     const low = summarizeLowest(histories.get(item.id), logs.get(item.id) ?? [], settings);
     if (onSale && low.best && snapshot.price <= low.best.price) {
       if (low.dlwatcher) tags.push('lowest');
-      else if (hasOlderPrice(snapshot, logs.get(item.id) ?? [])) tags.push('ownLowest');
+      else if (hasOtherPrice(snapshot, logs.get(item.id) ?? [])) tags.push('ownLowest');
     }
     if (target) tags.push('target');
     deals.push({ item, snapshot, tags });
@@ -61,9 +61,13 @@ export function findDeals(
   });
 }
 
-/** 有沒有這段優惠開始之前的價格紀錄：沒有的話，最低價只是在和自己比（同 §6.1 第 4 步）。 */
-function hasOlderPrice(s: PriceSnapshot, log: readonly PriceLogEntry[]): boolean {
-  return s.episode !== undefined && lowestBaseline(undefined, log, s.episode.startedAt) !== undefined;
+/**
+ * 自己的紀錄裡有沒有別的價格可以比；沒有的話，「最低」只是在和自己比（同 §6.1 第 4 步）。
+ * 優惠中看這段優惠開始之前的紀錄；沒有優惠時看有沒有出現過不同的價格。
+ */
+export function hasOtherPrice(s: PriceSnapshot, log: readonly PriceLogEntry[]): boolean {
+  if (s.episode) return lowestBaseline(undefined, log, s.episode.startedAt) !== undefined;
+  return log.some((e) => e.status === undefined && e.price !== s.price);
 }
 
 export interface PricedCounts {

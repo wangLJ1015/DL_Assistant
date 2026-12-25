@@ -328,6 +328,13 @@ async function main() {
     record('「在儀表板查看」開啟這則通知涵蓋的作品', opened?.url === `${EXT}/dashboard.html?n=${NOTICE}`, opened?.url ?? '沒有開啟');
 
     // ---- 3. 台幣參考價（F11）----
+    const lowest7 = { price: 1000, start: at(-90 * DAY), end: at(-80 * DAY) };
+    const history7 = { id: workId(7), lowest: lowest7, sales: [], curve: [], regularPrice: 2000, fetchedAt: at(-1000) };
+    await evaluate(
+      cdp,
+      popup,
+      `new Promise((res, rej) => { const r = indexedDB.open('dl-assistant'); r.onerror = () => rej(r.error); r.onsuccess = () => { const db = r.result; const tx = db.transaction('history', 'readwrite'); tx.objectStore('history').put(${JSON.stringify(history7)}); tx.oncomplete = () => { db.close(); res(true); }; tx.onerror = () => rej(tx.error); }; })`,
+    );
     const dash = await openTab(`${EXT}/dashboard.html`);
     await until(dash, `document.querySelectorAll('tbody tr[data-work-id]').length === 9`, 'dashboard rows');
     const dashTwd = await text(dash, `tr[data-work-id="${workId(1)}"] [data-testid="twd-price"]`);
@@ -340,6 +347,14 @@ async function main() {
       `popup ${popupTwd}，儀表板 ${dashTwd}`,
     );
     await poll(async () => (apiRequests.includes(`dlwatcher ${NEW}`) ? true : undefined), 15_000, 'history request').catch(() => undefined);
+    // 1：比自己的最低價高；2：這段優惠之前有紀錄；6：只有這段優惠的紀錄；7：DLWatcher 的史低和現價相同
+    const distance = (id: string) => text(dash, `tr[data-work-id="${id}"] [data-testid="distance"]`);
+    const distances = [await distance(workId(1)), await distance(workId(2)), await distance(workId(6)), await distance(workId(7))];
+    record(
+      '儀表板：沒有 DLWatcher 資料時寫「追蹤以來最低」，只有這段優惠的紀錄時不寫（§2 F7）',
+      distances.join() === '+¥100,追蹤以來最低,—,與史低同價',
+      distances.join(' | '),
+    );
     await sleep(500);
 
     // 試算頁的作品清單與臨時查詢

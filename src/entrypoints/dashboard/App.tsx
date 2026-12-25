@@ -22,6 +22,7 @@ import { localDate, localMonthDayTime } from '../../lib/dates';
 import { REASON_TEXT, reasonText, send } from '../../lib/ext-client';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
 import { buildTrend, isDlwatcherActive, lastAvailableAt, shouldSuggestWait, summarizeLowest, type Trend } from '../../lib/history';
+import { hasOtherPrice } from '../../lib/deals';
 import { extPageUrl, openTab } from '../../lib/nav';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
 import { readItems, readRecentNotifications, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
@@ -392,7 +393,12 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
     if (!snap?.available || !best) return '—';
     const d = snap.price - best.price;
     if (d < 0) return <span className="text-red-600">創新低 ¥{(-d).toLocaleString('ja-JP')}</span>;
-    if (d === 0) return <span className="text-red-600">與史低同價</span>;
+    if (d === 0) {
+      if (low.dlwatcher) return <span className="text-red-600">與史低同價</span>;
+      // 只有自己的紀錄：不說「史低」，而且要有別的價格可以比（v0.30）
+      if (hasOtherPrice(snap, log)) return <span className="text-red-600">追蹤以來最低</span>;
+      return <span title="只有自己的紀錄，而且還沒有別的價格可以比">—</span>;
+    }
     return `+${yen(d)}`;
   })();
 
@@ -433,7 +439,9 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
         <td className="p-2 text-gray-600">{snap && onSale ? <s>{yen(snap.officialPrice)}</s> : snap ? yen(snap.officialPrice) : '—'}</td>
         <td className="p-2">{onSale && snap ? <span className="text-red-600">{snap.discountRate}% OFF</span> : '—'}</td>
         <td className="p-2">{best ? <span className="font-medium">{yen(best.price)}</span> : <span className="text-gray-500">—</span>}</td>
-        <td className="p-2 whitespace-nowrap">{distance}</td>
+        <td className="p-2 whitespace-nowrap" data-testid="distance">
+          {distance}
+        </td>
         <td className="p-2 text-gray-600" data-testid="discount-end">
           {snap ? discountEndText(snap, nowMs) : '—'}
         </td>
