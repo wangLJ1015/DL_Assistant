@@ -2,7 +2,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { SyncStatus, useCoupons, type CouponData } from '../../components/CouponPanel';
 import { NavLink } from '../../components/NavLink';
-import { TwdPrice } from '../../components/TwdPrice';
+import { Money, RateNote } from '../../components/Money';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import { COUPON_EXPIRING_WITHIN_MS } from '../../lib/coupons/expiring';
@@ -22,7 +22,6 @@ import { RECHECK_COOLDOWN_MS } from '../../lib/storage';
 import { useClock, usePlan, type PlanState, type PlanView } from './usePlan';
 import { toWorkView, useLookups, usePlannerData, type PlannerData, type WorkView } from './usePlannerData';
 
-const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
 const dateTime = (iso: string) => `${localDate(iso)} ${localMonthDayTime(iso).split(' ')[1]}`;
 /** 距離上次同步超過這麼久就提示先同步（§12.1）。 */
 const SYNC_STALE_MS = 24 * 3_600_000;
@@ -247,7 +246,7 @@ function Picker({ data, selected, manual, titleOf, onAdd, onRemove, onManual }: 
             onChange={() => (on ? onRemove(id) : onAdd([id]))}
           />
           <span className="min-w-0 flex-1 truncate">{titleOf(id)}</span>
-          {snap && <span className="shrink-0 text-xs text-gray-500">{snap.available ? yen(snap.price) : '目前查不到'}</span>}
+          {snap && <span className="shrink-0 text-xs text-gray-500">{snap.available ? <Money yen={snap.price} /> : '目前查不到'}</span>}
         </label>
       </li>
     );
@@ -444,20 +443,32 @@ function PriceLine({ view, nowMs, loading, error }: { view: WorkView; nowMs: num
   const atLowest = dlwatcher ? '現價就是史低' : view.comparable ? '現價是追蹤以來最低' : '還沒有別的價格可以比';
   return (
     <p className="text-xs text-gray-600" data-testid="work-price">
-      <span className={`text-sm font-bold ${onSale ? 'text-red-600' : 'text-gray-900'}`}>{yen(s.price)}</span>
+      <Money yen={s.price} className={`text-sm font-bold ${onSale ? 'text-red-600' : 'text-gray-900'}`} />
       {onSale && (
         <span className="ml-1 text-gray-500">
-          <s>{yen(s.officialPrice)}</s> {s.discountRate}% OFF
+          <s>
+            <Money yen={s.officialPrice} />
+          </s>{' '}
+          {s.discountRate}% OFF
           {s.discountEnd && `，${localMonthDayTime(s.discountEnd)} 截止`}
         </span>
       )}
-      <TwdPrice snapshot={s} className="ml-1 text-gray-500" />
       <span className="ml-3" data-testid="work-lowest">
-        {best === undefined
-          ? '還沒有史低資料'
-          : `史低 ${yen(best.price)}（${best.source === 'dlwatcher' ? 'DLWatcher' : `自 ${localDate(own!.since)} 開始追蹤以來`}）${
-              s.price > best.price ? `，現價高 ${yen(s.price - best.price)}` : `，${atLowest}`
-            }`}
+        {best === undefined ? (
+          '還沒有史低資料'
+        ) : (
+          <>
+            史低 <Money yen={best.price} />
+            {best.source === 'dlwatcher' ? '（DLWatcher）' : `（自 ${localDate(own!.since)} 開始追蹤以來）`}
+            {s.price > best.price ? (
+              <>
+                ，現價高 <Money yen={s.price - best.price} />
+              </>
+            ) : (
+              `，${atLowest}`
+            )}
+          </>
+        )}
         {dlwatcher?.divergent && '，DLWatcher 資料與自己的紀錄差異很大'}
       </span>
       {loading && <span className="ml-3">查價中…</span>}
@@ -521,6 +532,7 @@ function Result({ plan, waiting, left, viewOf, coupons, settings, lastSuccessAt,
         購物車顯示的金額為準。一筆結帳只能用一張券，請照上面的分單分次結帳。用掉券之後想再試算，請先按「立即同步」，否則用掉的券可能還會被列入。結帳失敗時，券大約
         30 分鐘到 3 小時後會自動退回。
       </p>
+      <RateNote />
     </section>
   );
 }
@@ -562,9 +574,9 @@ function Comparison({ view, coupons }: { view: PlanView; coupons: Coupon[] }) {
         {rows.map((r) => (
           <tr key={r.id} className={`border-t border-gray-100 ${r.id === 'best' ? 'bg-green-50 font-bold' : ''}`} data-plan={r.id}>
             <td className="p-2 break-words">{r.name}</td>
-            <td className="p-2 text-right">{r.off > 0 ? `−${yen(r.off)}` : '—'}</td>
+            <td className="p-2 text-right">{r.off > 0 ? <Money yen={r.off} sign="−" /> : '—'}</td>
             <td className="p-2 text-right" data-testid="paid">
-              {yen(result.subtotal - r.off)}
+              <Money yen={result.subtotal - r.off} />
             </td>
             {request.usePoints && <td className="p-2 text-right">{r.points.toLocaleString('ja-JP')}</td>}
           </tr>
@@ -612,8 +624,13 @@ function OrderCard({ order: o, no, coupon, titleOf, priceOf, usePoints }: OrderC
           {o.couponKey === null ? '不用券' : `用「${couponLabel(coupon)}」`}
         </span>
         <span className="shrink-0">
-          小計 {yen(o.subtotal)}
-          {o.discount > 0 && `，折 ${yen(o.discount)}`}，實付 <span className="font-bold">{yen(o.subtotal - o.discount)}</span>
+          小計 <Money yen={o.subtotal} />
+          {o.discount > 0 && (
+            <>
+              ，折 <Money yen={o.discount} />
+            </>
+          )}
+          ，實付 <Money yen={o.subtotal - o.discount} className="font-bold" />
           {usePoints && `，得 ${o.points.toLocaleString('ja-JP')} 點`}
         </span>
       </div>
@@ -626,7 +643,7 @@ function OrderCard({ order: o, no, coupon, titleOf, priceOf, usePoints }: OrderC
             </span>
             <span className="shrink-0 text-gray-600">
               {o.couponKey !== null && !o.discountedIds.includes(id) && <span className="mr-2 text-gray-400">這張券不適用，一起結帳</span>}
-              {yen(priceOf(id))}
+              <Money yen={priceOf(id)} />
             </span>
           </li>
         ))}

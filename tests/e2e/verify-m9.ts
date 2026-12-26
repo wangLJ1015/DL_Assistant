@@ -58,7 +58,8 @@ const snapshotOf = (n: number, over: Record<string, unknown> = {}) => ({
   discountRate: 50,
   pointRate: 5,
   couponFacts: { siteId: 'home', workType: 'SOU', customGenres: [], noReduction: false },
-  priceTwd: 208,
+  // v0.34 之前存的快照有這個欄位：要照樣讀得出來，但畫面不再用它
+  priceTwd: 999,
   checkedAt: at(-3_600_000),
   ...over,
 });
@@ -308,8 +309,20 @@ async function main() {
         (await text(popup, '[data-testid="popup-recent"]')).includes('Windows 設定'),
       recent.join(' | '),
     );
-    const twdRow = `li[data-work-id="${workId(1)}"] [data-testid="twd-price"]`;
-    const popupTwd = await text(popup, twdRow);
+    // F11：還沒有匯率時只寫日圓；匯率寫進 storage 後不用重新開啟就換算
+    const popupMoney = `li[data-work-id="${workId(1)}"] [data-testid="price"] [data-testid="money"]`;
+    const beforeRate = [await text(popup, popupMoney), await text(popup, '[data-testid="rate-note"]')];
+    await setLocal(popup, { exchangeRate: { twdPerJpy: 0.2, at: at(-2 * DAY) } });
+    await until(popup, `document.querySelector('[data-testid="rate-note"]')?.textContent.includes('0.2000')`, 'rate applied');
+    const afterRate = [await text(popup, popupMoney), await text(popup, '[data-testid="rate-note"]')];
+    record(
+      '沒有匯率時只寫日圓並說明；有匯率後以台幣為主附日圓，超過 24 小時沒更新會標示（F11）',
+      beforeRate[0] === '¥1,000' &&
+        beforeRate[1]!.includes('還沒有匯率') &&
+        afterRate[0] === 'NT$200（¥1,000）' &&
+        afterRate[1]!.includes('超過 24 小時沒有更新'),
+      [...beforeRate, ...afterRate].join(' | '),
+    );
     await shoot(popup, 'popup');
     await evaluate(
       cdp,
@@ -327,7 +340,7 @@ async function main() {
     if (opened) await cdp.send('Target.closeTarget', { targetId: opened.targetId });
     record('「在儀表板查看」開啟這則通知涵蓋的作品', opened?.url === `${EXT}/dashboard.html?n=${NOTICE}`, opened?.url ?? '沒有開啟');
 
-    // ---- 3. 台幣參考價（F11）----
+    // ---- 3. 台幣為主的金額（F11）----
     const lowest7 = { price: 1000, start: at(-90 * DAY), end: at(-80 * DAY) };
     const history7 = { id: workId(7), lowest: lowest7, sales: [], curve: [], regularPrice: 2000, fetchedAt: at(-1000) };
     await evaluate(
@@ -337,14 +350,25 @@ async function main() {
     );
     const dash = await openTab(`${EXT}/dashboard.html`);
     await until(dash, `document.querySelectorAll('tbody tr[data-work-id]').length === 9`, 'dashboard rows');
-    const dashTwd = await text(dash, `tr[data-work-id="${workId(1)}"] [data-testid="twd-price"]`);
+    const moneyOf = (id: string) => `tr[data-work-id="${id}"] [data-testid="money"]`;
+    const dashOld = await text(dash, moneyOf(workId(1)));
     const NEW = 'RJ01014447';
     await evaluate(cdp, popup, `chrome.runtime.sendMessage({ type: 'track', id: '${NEW}', from: 'manual' })`);
-    const newTwd = `document.querySelector('tr[data-work-id="${NEW}"] [data-testid="twd-price"]')?.textContent === '約 NT$288'`;
+    const priced = await until(
+      dash,
+      `document.querySelector(${JSON.stringify(moneyOf(NEW))})?.textContent === 'NT$288（¥1,386）'`,
+      'TWD price from the API',
+    );
+    const dashNew = await text(dash, moneyOf(workId(1)));
+    const dashNote = await text(dash, '[data-testid="rate-note"]');
     record(
-      '台幣參考價：popup 與儀表板都顯示，新查到的作品用商品 API 的 locale_price（F11）',
-      popupTwd === '約 NT$208' && dashTwd === '約 NT$208' && (await until(dash, newTwd, 'TWD price from the API')),
-      `popup ${popupTwd}，儀表板 ${dashTwd}`,
+      '查價時由商品 API 的 currency_price 更新匯率，儀表板所有作品一起換算（F11）',
+      priced &&
+        dashOld === 'NT$200（¥1,000）' &&
+        dashNew === 'NT$208（¥1,000）' &&
+        dashNote.includes('0.2075') &&
+        !dashNote.includes('24 小時'),
+      `${dashOld} → ${dashNew}；${dashNote}`,
     );
     await poll(async () => (apiRequests.includes(`dlwatcher ${NEW}`) ? true : undefined), 15_000, 'history request').catch(() => undefined);
     // 1：比自己的最低價高；2：這段優惠之前有紀錄；6：只有這段優惠的紀錄；7：DLWatcher 的史低和現價相同
@@ -352,7 +376,7 @@ async function main() {
     const distances = [await distance(workId(1)), await distance(workId(2)), await distance(workId(6)), await distance(workId(7))];
     record(
       '儀表板：沒有 DLWatcher 資料時寫「追蹤以來最低」，只有這段優惠的紀錄時不寫（§2 F7）',
-      distances.join() === '+¥100,追蹤以來最低,—,與史低同價',
+      distances.join() === '+NT$21（¥100）,追蹤以來最低,—,與史低同價',
       distances.join(' | '),
     );
     await sleep(500);
@@ -360,28 +384,60 @@ async function main() {
     // 試算頁的作品清單與臨時查詢
     const LOOKED_UP = 'RJ02000001';
     const lookup = await openTab(`${EXT}/lookup.html?id=${LOOKED_UP}`);
-    await until(lookup, `document.querySelector('[data-testid="twd-price"]')`, 'TWD price in lookup');
-    const lookupTwd = await text(lookup, '[data-testid="lookup-price"] [data-testid="twd-price"]');
+    await until(lookup, `document.querySelector('[data-testid="lookup-price"] [data-testid="money"]')`, 'price in lookup');
+    const lookupTwd = [
+      await text(lookup, '[data-testid="lookup-price"] [data-testid="money"]'),
+      await text(lookup, '[data-testid="lookup-lowest"] [data-testid="money"]'),
+    ].join('，');
     await setLocal(popup, { lastCart: { ids: [1, 2, 6, 7].map(workId), at: at(-1000) } });
     const planner = await openTab(`${EXT}/planner.html`);
     await until(planner, `document.querySelector('[data-testid="add-cart"]')`, 'planner page');
     await click(planner, '[data-testid="add-cart"]');
-    await until(planner, `document.querySelector('[data-testid="twd-price"]')`, 'TWD price in planner');
-    const plannerTwd = await text(planner, `[data-testid="selected-works"] [data-work-id="${workId(1)}"] [data-testid="twd-price"]`);
+    // 4 件 ¥1,000、10% 的券：不用券 ¥4,000、用券 ¥3,600
+    await until(planner, `document.querySelector('[data-plan="best"] [data-testid="paid"]')?.textContent.includes('¥3,600')`, 'plan');
+    const plannerTwd = await text(planner, `[data-testid="selected-works"] [data-work-id="${workId(1)}"] [data-testid="money"]`);
+    const paid = await texts(planner, '[data-testid="paid"]');
+    const bestOff = await text(planner, '[data-plan="best"] td:nth-child(2)');
     const planLow = [1, 2, 6, 7].map((n) => text(planner, `[data-work-id="${workId(n)}"] [data-testid="work-lowest"]`));
     const planLowest = await Promise.all(planLow);
     record(
       '試算頁：沒有 DLWatcher 資料時寫「現價是追蹤以來最低」，只有這段優惠的紀錄時不寫（§2 F15）',
-      ['現價高 ¥100', '現價是追蹤以來最低', '還沒有別的價格可以比', '（DLWatcher），現價就是史低'].every((t, i) =>
+      ['現價高 NT$21（¥100）', '現價是追蹤以來最低', '還沒有別的價格可以比', '（DLWatcher），現價就是史低'].every((t, i) =>
         planLowest[i]!.endsWith(t),
       ),
       planLowest.join(' | '),
     );
     record(
-      '台幣參考價：臨時查詢與試算頁的作品清單也顯示（F11）',
-      lookupTwd === '約 NT$288' && plannerTwd === '約 NT$208',
-      `臨時查詢 ${lookupTwd}，試算頁 ${plannerTwd}`,
+      '臨時查詢的現價與史低、試算頁的作品與三種買法都換算成台幣（F11）',
+      lookupTwd === 'NT$288（¥1,386），NT$205（¥990）' &&
+        plannerTwd === 'NT$208（¥1,000）' &&
+        paid.join() === 'NT$830（¥4,000）,NT$747（¥3,600）,NT$747（¥3,600）' &&
+        bestOff === '−NT$83（¥400）',
+      `臨時查詢 ${lookupTwd}；試算頁 ${plannerTwd}；${paid.join(' / ')}；折扣 ${bestOff}`,
     );
+    await shoot(lookup, 'lookup');
+    await cdp.send('Page.bringToFront', {}, planner);
+    await shoot(planner, 'planner');
+
+    // 展開一列：目標價用日圓輸入，旁邊寫約多少台幣；走勢圖的縱軸也是台幣
+    await cdp.send('Page.bringToFront', {}, dash);
+    await click(dash, `tr[data-work-id="${NEW}"] button[aria-expanded]`);
+    await until(dash, `document.querySelector('[data-testid="trend-chart"]')`, 'chart');
+    await evaluate(cdp, dash, `document.querySelector('input[aria-label="${NEW} 目標價"]').focus()`);
+    await cdp.send('Input.insertText', { text: '1200' }, dash);
+    await until(dash, `document.querySelector('[data-testid="target-twd"]')`, 'target hint');
+    const targetTwd = await text(dash, '[data-testid="target-twd"]');
+    const trendTitle = await text(dash, '[data-testid="trend-panel"] h2');
+    record(
+      '目標價照樣用日圓輸入，旁邊寫約多少台幣；走勢圖寫明用目前的匯率換算（F11）',
+      targetTwd === '約 NT$249' && trendTitle.includes('過去的價格也用目前的匯率換算'),
+      `${targetTwd}；${trendTitle}`,
+    );
+    await sleep(300);
+    await shoot(dash, 'dashboard');
+    // 收合並捲回最上面：展開時頁面會往下捲，下面要用滑鼠點右上角的下載連結
+    await click(dash, `tr[data-work-id="${NEW}"] button[aria-expanded]`);
+    await evaluate(cdp, dash, 'window.scrollTo(0, 0)');
     await poll(async () => (apiRequests.includes(`dlwatcher ${LOOKED_UP}`) ? true : undefined), 15_000, 'lookup history').catch(
       () => undefined,
     );

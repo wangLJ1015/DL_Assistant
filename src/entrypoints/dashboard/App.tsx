@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { browser } from 'wxt/browser';
 import { CouponPanel } from '../../components/CouponPanel';
 import { ExportButton } from '../../components/ExportButton';
-import { TwdPrice } from '../../components/TwdPrice';
+import { Money, RateNote, useRate } from '../../components/Money';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import type { ExtMessage } from '../../lib/messages';
@@ -32,6 +32,7 @@ import {
 } from '../../lib/history';
 import { hasOtherPrice } from '../../lib/deals';
 import { extPageUrl, openTab } from '../../lib/nav';
+import { formatTwd, toTwd } from '../../lib/money';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
 import { readItems, readRecentNotifications, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
 import { TrendChart } from './TrendChart';
@@ -94,8 +95,6 @@ function useDashboardData(): { data: Data | null; dbOutdated: boolean } {
   return { data, dbOutdated };
 }
 
-const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
-
 /** §6.2：`?n=<notificationId>` 篩選。判斷邏輯在 notify.ts 的 resolveNotificationFilter（純函式，可單元測試）。 */
 function useNotificationFilter(recent: RecentNotification[]): RecentNotification | null {
   return useMemo(() => resolveNotificationFilter(new URLSearchParams(window.location.search).getAll('n'), recent), [recent]);
@@ -132,15 +131,15 @@ function LowestDetail({ history, log, settings }: { history: HistoryRecord | und
     <div className="space-y-0.5" data-testid="lowest">
       {s.dlwatcher && (
         <div data-testid="lowest-dlwatcher">
-          DLWatcher 史低 <span className="font-bold text-gray-900">{yen(s.dlwatcher.price)}</span>（{localDate(s.dlwatcher.start)}〜
+          DLWatcher 史低 <Money yen={s.dlwatcher.price} className="font-bold text-gray-900" />（{localDate(s.dlwatcher.start)}〜
           {localDate(s.dlwatcher.end)}）<span className="ml-1 text-gray-400">資料取得於 {localDate(s.dlwatcher.fetchedAt)}</span>
           {s.dlwatcher.divergent && <span className="ml-1 text-amber-700">DLWatcher 資料與自己的紀錄差異很大</span>}
         </div>
       )}
       {s.own && (
         <div data-testid="lowest-own">
-          {s.dlwatcher ? '自己的紀錄' : '史低'} <span className="font-bold text-gray-900">{yen(s.own.price)}</span>（自{' '}
-          {localDate(s.own.since)} 開始追蹤以來的最低價）
+          {s.dlwatcher ? '自己的紀錄' : '史低'} <Money yen={s.own.price} className="font-bold text-gray-900" />
+          （自 {localDate(s.own.since)} 開始追蹤以來的最低價）
         </div>
       )}
     </div>
@@ -151,6 +150,7 @@ function LowestDetail({ history, log, settings }: { history: HistoryRecord | und
 function TargetEditor({ item, onError }: { item: TrackedItem; onError: (reason: string) => void }) {
   const [value, setValue] = useState(item.targetPrice !== undefined ? String(item.targetPrice) : '');
   const [busy, setBusy] = useState(false);
+  const rate = useRate();
   useEffect(() => setValue(item.targetPrice !== undefined ? String(item.targetPrice) : ''), [item.targetPrice]);
   const save = async (price: number | undefined) => {
     setBusy(true);
@@ -165,9 +165,11 @@ function TargetEditor({ item, onError }: { item: TrackedItem; onError: (reason: 
     if (!Number.isInteger(n) || n < 0 || n > 1_000_000) return onError('invalidTarget');
     void save(n);
   };
+  // 目標價用日圓：用台幣的話，價格沒變、匯率變了也會達標（F11）
+  const typed = /^\d{1,7}$/.test(value.trim()) ? Number(value) : undefined;
   return (
     <span className="inline-flex items-center gap-1">
-      <span className="text-gray-600">目標價</span>
+      <span className="text-gray-600">目標價（日圓）</span>
       <input
         type="number"
         className="w-24 rounded border border-gray-300 px-2 py-0.5"
@@ -181,6 +183,11 @@ function TargetEditor({ item, onError }: { item: TrackedItem; onError: (reason: 
           if (e.key === 'Enter') submit();
         }}
       />
+      {rate && typed !== undefined && (
+        <span className="text-gray-500" data-testid="target-twd">
+          約 {formatTwd(toTwd(typed, rate))}
+        </span>
+      )}
       <button type="button" className="rounded bg-gray-200 px-2 py-0.5 text-xs disabled:opacity-50" disabled={busy} onClick={submit}>
         設定
       </button>
@@ -330,6 +337,7 @@ export function App() {
         </div>
       )}
 
+      {rows.length > 0 && <RateNote />}
       <CouponPanel list />
       <RecentNotifications recent={data.recent} />
     </main>
@@ -351,6 +359,7 @@ function TrendPanel({ r, trend, settings }: { r: RowView; trend: Trend; settings
     // 一定要用大括號：新版 Chrome 的 scrollIntoView() 會回傳 Promise，直接回傳會被 React 當成清理函式呼叫，整頁當掉
     void ref.current?.scrollIntoView({ block: 'nearest' });
   }, []);
+  const rate = useRate();
   const hasPrice = trend.segments.some((s) => s.price !== null);
   return (
     <section
@@ -364,11 +373,12 @@ function TrendPanel({ r, trend, settings }: { r: RowView; trend: Trend; settings
         {hasPrice && (
           <span className="ml-2 text-xs font-normal text-gray-500">
             {trend.source === 'dlwatcher' ? 'DLWatcher 走勢（估算）' : '自己的查價紀錄'}
+            {rate && '，過去的價格也用目前的匯率換算'}
           </span>
         )}
       </h2>
       {hasPrice ? (
-        <TrendChart trend={trend} />
+        <TrendChart trend={trend} rate={rate} />
       ) : (
         <p className="text-gray-500" data-testid="trend-empty">
           還沒有走勢資料，查到價格後就會顯示。
@@ -408,14 +418,19 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
   const distance = (() => {
     if (!snap?.available || !best) return '—';
     const d = snap.price - best.price;
-    if (d < 0) return <span className="text-red-600">創新低 ¥{(-d).toLocaleString('ja-JP')}</span>;
+    if (d < 0)
+      return (
+        <span className="text-red-600">
+          創新低 <Money yen={-d} stacked />
+        </span>
+      );
     if (d === 0) {
       if (low.dlwatcher) return <span className="text-red-600">與史低同價</span>;
       // 只有自己的紀錄：不說「史低」，而且要有別的價格可以比（v0.30）
       if (hasOtherPrice(snap, log)) return <span className="text-red-600">追蹤以來最低</span>;
       return <span title="只有自己的紀錄，而且還沒有別的價格可以比">—</span>;
     }
-    return `+${yen(d)}`;
+    return <Money yen={d} sign="+" stacked />;
   })();
 
   return (
@@ -440,21 +455,32 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
         </td>
         <td className="p-2">
           {snap?.available ? (
-            <>
-              <span className={onSale ? 'font-bold text-red-600' : 'font-bold'}>{yen(snap.price)}</span>
-              <TwdPrice snapshot={snap} className="block text-xs whitespace-nowrap text-gray-500" />
-            </>
+            <Money yen={snap.price} className={onSale ? 'font-bold text-red-600' : 'font-bold'} stacked />
           ) : snap ? (
-            <span className="text-gray-500">查不到（上次 {yen(snap.price)}）</span>
+            <span className="text-gray-500">
+              查不到，上次是 <Money yen={snap.price} stacked />
+            </span>
           ) : misses > 0 ? (
             <span className="text-gray-500">查不到這個作品</span>
           ) : (
             <span className="text-gray-500">還沒有價格</span>
           )}
         </td>
-        <td className="p-2 text-gray-600">{snap && onSale ? <s>{yen(snap.officialPrice)}</s> : snap ? yen(snap.officialPrice) : '—'}</td>
+        <td className="p-2 text-gray-600">
+          {snap && onSale ? (
+            <s>
+              <Money yen={snap.officialPrice} stacked />
+            </s>
+          ) : snap ? (
+            <Money yen={snap.officialPrice} stacked />
+          ) : (
+            '—'
+          )}
+        </td>
         <td className="p-2">{onSale && snap ? <span className="text-red-600">{snap.discountRate}% OFF</span> : '—'}</td>
-        <td className="p-2">{best ? <span className="font-medium">{yen(best.price)}</span> : <span className="text-gray-500">—</span>}</td>
+        <td className="p-2">
+          {best ? <Money yen={best.price} className="font-medium" stacked /> : <span className="text-gray-500">—</span>}
+        </td>
         <td className="p-2 whitespace-nowrap" data-testid="distance">
           {distance}
         </td>

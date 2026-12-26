@@ -3,7 +3,8 @@ import { browser } from 'wxt/browser';
 import { couponUsageParts, couponUsageText } from './coupons/status';
 import { localMonthDayTime } from './dates';
 import { buildWorkUrl } from './ids';
-import type { Coupon, NoticeKind, PriceSnapshot, RecentNotification, WorkRule } from './models';
+import type { Coupon, ExchangeRate, NoticeKind, PriceSnapshot, RecentNotification, WorkRule } from './models';
+import { formatTwd, formatYen, moneyText, toTwd } from './money';
 import { extPageUrl, openTab } from './nav';
 import { readItems, readRecentNotifications } from './storage';
 
@@ -43,10 +44,6 @@ export function sanitizeForNotification(s: string): string {
   return Array.from(cleaned).slice(0, TITLE_MAX_CHARS).join('');
 }
 
-export function formatYen(n: number): string {
-  return `¥${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
-}
-
 export interface NoticeWork {
   id: string;
   title: string;
@@ -62,27 +59,28 @@ export interface NoticeContent {
   rules: NoticeKind[];
 }
 
-function lowestLine(price: number, baseline: number | undefined): string | undefined {
+function lowestLine(price: number, baseline: number | undefined, rate: ExchangeRate | undefined): string | undefined {
   if (baseline === undefined) return undefined;
-  if (price < baseline) return `比史低再低 ${formatYen(baseline - price)}`;
+  if (price < baseline) return `比史低再低 ${moneyText(baseline - price, rate)}`;
   if (price === baseline) return '和史低同價';
-  return `比史低高 ${formatYen(price - baseline)}`;
+  return `比史低高 ${moneyText(price - baseline, rate)}`;
 }
 
-function priceLine(s: PriceSnapshot): string {
-  if (s.price < s.officialPrice) {
-    const rate = s.discountRate > 0 ? `，${s.discountRate}% OFF` : '';
-    return `${formatYen(s.price)}（原價 ${formatYen(s.officialPrice)}${rate}）`;
-  }
-  return formatYen(s.price);
+/** 「NT$202（¥990，原價 ¥1,980，50% OFF）」；還不知道匯率時是「¥990（原價 ¥1,980，50% OFF）」。 */
+function priceLine(s: PriceSnapshot, rate: ExchangeRate | undefined): string {
+  if (s.price >= s.officialPrice) return moneyText(s.price, rate);
+  const off = s.discountRate > 0 ? `，${s.discountRate}% OFF` : '';
+  const was = `原價 ${formatYen(s.officialPrice)}${off}`;
+  return rate ? `${formatTwd(toTwd(s.price, rate))}（${formatYen(s.price)}，${was}）` : `${formatYen(s.price)}（${was}）`;
 }
 
 /**
  * §6.2：一批的候選合併成一則通知。標題固定是「DL_Assistant：」加規則名稱（作品名稱不放標題，避免冒充系統通知）。
  * 單一作品：作品名稱、現價／原價、折扣、和史低差多少、截止時間。多件：「N 個追蹤作品正在特價」加前幾件的名稱與價格。
  * `hideTitles`（設定「通知不顯示作品名稱」）：只顯示「N 個追蹤作品…」。
+ * `rate`：金額以台幣為主、附日圓（F11）；還不知道匯率時只寫日圓。
  */
-export function buildWorkNotice(works: readonly NoticeWork[], hideTitles: boolean): NoticeContent {
+export function buildWorkNotice(works: readonly NoticeWork[], hideTitles: boolean, rate?: ExchangeRate): NoticeContent {
   const rules = WORK_RULE_ORDER.filter((r) => works.some((w) => w.rules.includes(r)));
   const title = `DL_Assistant：${rules.map((r) => NOTICE_LABELS[r]).join('、')}`;
   const phrase = SUMMARY_PHRASES.find(([r]) => works.every((w) => w.rules.includes(r)))?.[1] ?? '有新的優惠';
@@ -91,21 +89,21 @@ export function buildWorkNotice(works: readonly NoticeWork[], hideTitles: boolea
   if (works.length === 1) {
     const w = works[0]!;
     const s = w.snapshot;
-    const lines = [sanitizeForNotification(w.title) || w.id, priceLine(s)];
-    const low = lowestLine(s.price, w.lowestBaseline);
+    const lines = [sanitizeForNotification(w.title) || w.id, priceLine(s, rate)];
+    const low = lowestLine(s.price, w.lowestBaseline, rate);
     if (low) lines.push(low);
     if (s.discountEnd && s.isDiscount) lines.push(`截止 ${localMonthDayTime(s.discountEnd)}`);
     return { title, message: lines.join('\n'), rules };
   }
   const lines = [summary];
   for (const w of works.slice(0, LISTED_WORKS)) {
-    lines.push(`・${sanitizeForNotification(w.title) || w.id} ${formatYen(w.snapshot.price)}`);
+    lines.push(`・${sanitizeForNotification(w.title) || w.id} ${moneyText(w.snapshot.price, rate)}`);
   }
   if (works.length > LISTED_WORKS) lines.push(`…還有 ${works.length - LISTED_WORKS} 件`);
   return { title, message: lines.join('\n'), rules };
 }
 
-/** 券的折扣：「30% OFF」「¥400 折抵」；不認得的折扣方式是「折扣不明」。 */
+/** 券的折扣：「30% OFF」「¥400 折抵」；不認得的折扣方式是「折扣不明」。面額是券的使用條件，照 DLsite 寫日圓，不換算（F11）。 */
 export function couponValueText(c: Pick<Coupon, 'kind' | 'value'>): string {
   if (c.kind === 'rate') return `${c.value}% OFF`;
   return c.kind === 'price' ? `${formatYen(c.value)} 折抵` : '折扣不明';

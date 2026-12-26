@@ -69,6 +69,16 @@ describe('lookupWork', () => {
     expect([calls('productInfo'), calls('dlwatcher')]).toEqual([1, 1]);
   });
 
+  it('F11: stores the exchange rate so amounts can be converted without tracking anything', async () => {
+    expect(await storage.readExchangeRate()).toBeUndefined();
+    const r = await lookupWork(ID);
+    const rate = await storage.readExchangeRate();
+    expect(rate?.twdPerJpy).toBeCloseTo(0.207525, 6);
+    expect(r.ok && r.fetchedAt).toBe(rate?.at);
+    // 只有匯率與時間，看不出查了哪一件
+    expect(Object.keys(rate!)).toEqual(['twdPerJpy', 'at']);
+  });
+
   it('answers from the cache for 24 hours; DLWatcher at most once in 23 hours', async () => {
     await lookupWork(ID);
     advance(22 * HOUR);

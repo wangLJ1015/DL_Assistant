@@ -21,6 +21,8 @@ const PRODUCT = JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/product-info-
 >;
 // 固定成「特價中、截止時間不明」：fixture 的截止日（11/26）會隨執行的日期變成過期，金額就不固定
 Object.assign(PRODUCT.RJ01014447 as object, { discount_end_date: null });
+// 不給匯率：這支腳本核對的是日圓金額，也順便確認還沒有匯率時只顯示日圓（台幣在 verify-m9.ts，F11）
+delete (PRODUCT.RJ01014447 as Record<string, unknown>).currency_price;
 const DLW = readFileSync(join(ROOT, 'tests/fixtures/dlwatcher-RJ01014447.json'), 'utf8');
 const SHOTS = process.env.M8_SCREENSHOT;
 

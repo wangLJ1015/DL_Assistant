@@ -6,26 +6,29 @@ import 'chartjs-adapter-date-fns';
 import { localDate, msToIso } from '../../lib/dates';
 import { segmentsToChartData } from '../../lib/chart';
 import type { Trend } from '../../lib/history';
+import type { ExchangeRate } from '../../lib/models';
+import { formatTwd, formatYen, moneyText } from '../../lib/money';
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, TimeScale, Tooltip, Filler);
-
-const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
 
 /** DLWatcher 走勢是估算（§5.2 ratio × 原價）；自己的紀錄是實際查到的價格。顏色不同以示區別。 */
 const COLORS = { dlwatcher: '#7c3aed', own: '#2563eb' } as const;
 
-export function TrendChart({ trend }: { trend: Trend }) {
+/** `rate` 有值時縱軸是台幣（F11）。匯率更新時整張重畫。 */
+export function TrendChart({ trend, rate }: { trend: Trend; rate: ExchangeRate | undefined }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const chartRef = useRef<Chart | null>(null);
   // 用內容決定要不要重畫：查價途中佇列每動一次，儀表板就重讀資料、產生內容相同的新物件，
   // 重建圖表會閃爍，也會關掉滑鼠停著的提示
-  const content = JSON.stringify(trend);
+  const content = JSON.stringify({ trend, rate: rate && { twdPerJpy: rate.twdPerJpy, at: '' } });
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const trend = JSON.parse(content) as Trend;
-    const { points, dashed } = segmentsToChartData(trend.segments);
+    const { trend, rate } = JSON.parse(content) as { trend: Trend; rate?: ExchangeRate };
+    const { points: yenPoints, dashed } = segmentsToChartData(trend.segments);
+    // 換算後再交給 Chart.js，縱軸的刻度才會是整數的台幣；提示框的日圓從原本的點讀
+    const points = rate ? yenPoints.map((p) => ({ x: p.x, y: p.y === null ? null : p.y * rate.twdPerJpy })) : yenPoints;
     const color = COLORS[trend.source];
     const dataset: ChartDataset<'line', { x: number; y: number | null }[]> = {
       data: points,
@@ -54,7 +57,7 @@ export function TrendChart({ trend }: { trend: Trend }) {
             time: { displayFormats: { minute: 'HH:mm', hour: 'M/d HH:mm', day: 'M/d', week: 'M/d', month: 'yyyy/MM', year: 'yyyy' } },
             ticks: { maxRotation: 0, autoSkipPadding: 16 },
           },
-          y: { min: 0, ticks: { callback: (v) => yen(Number(v)) } },
+          y: { min: 0, ticks: { callback: (v) => (rate ? formatTwd(Number(v)) : formatYen(Number(v))) } },
         },
         plugins: {
           legend: { display: false },
@@ -62,7 +65,10 @@ export function TrendChart({ trend }: { trend: Trend }) {
             // Chart.js 內建的 canvas tooltip（§3.2.1：不自己組 HTML）。
             callbacks: {
               title: (items) => (items[0] ? localDate(msToIso(Number(items[0].parsed.x))) : ''),
-              label: (item) => (item.parsed.y === null ? '查不到' : yen(Number(item.parsed.y))),
+              label: (item) => {
+                const y = yenPoints[item.dataIndex]?.y;
+                return y === null || y === undefined ? '查不到' : moneyText(y, rate);
+              },
             },
           },
         },

@@ -1,6 +1,6 @@
 # DL_Assistant 專案規格書
 
-> 版本：v0.33（草案，M10 依審查修正）　日期：2026-12-26
+> 版本：v0.34（草案，金額以台幣為主顯示）　日期：2026-12-26
 > 一句話說明：Chrome 擴充功能。把 DLsite 加入購物車的作品自動列入追蹤，定時查價、顯示史低與價格走勢，出現優惠時跳出通知；也能隨時查任一作品的史低，並依你手上的優惠券算出最划算的買法。
 >
 > 變更紀錄見 [CHANGELOG.md](CHANGELOG.md)。規格分成四個檔案，章節編號跨檔案沿用：
@@ -44,7 +44,7 @@
 | F8 | 作品頁徽章 | 已追蹤的作品：在 DLsite 作品頁的價格區塊下方用**本機資料**顯示「史低 ¥xxx（期間）」和「追蹤中」狀態，並標示「資料來源：DL_Assistant」。未追蹤的作品只顯示「查史低」按鈕（F12）。徽章本身不發任何網路請求 | P1 |
 | F9 | Popup | 點擊擴充功能圖示，顯示目前有優惠的追蹤作品摘要和最近的通知（v0.28，內容見下方） | P1 |
 | F10 | 匯出 | 追蹤清單與查價紀錄匯出成 JSON（§3.7）。**匯入移到第二階段**：匯入要處理惡意檔案、合併與預覽，規則多、v1 用處小 | P2 |
-| F11 | 台幣參考價 | 用 API 的 `locale_price` 顯示台幣約略價格（v0.28，內容見下方） | P2 |
+| F11 | 台幣顯示 | 金額以台幣為主、旁邊附日圓，匯率由商品 API 的 `currency_price` 推算，每次查價更新（v0.34，內容見下方） | P2 |
 | F12 | 臨時查史低 | 在**尚未追蹤**的作品頁，點擊頁面上的「查史低」按鈕或 popup 的「查詢這個作品」，顯示史低、期間、最近特價和走勢小圖。**不會加入追蹤清單**，結果旁邊另有「加入追蹤」按鈕可以選擇加入 | P0 |
 | F13 | 從連結查史低 | 在搜尋結果、排行榜等列表頁，對作品連結按右鍵 →「DL_Assistant：查史低」，開啟擴充功能自己的小視窗（`lookup.html`）顯示結果，一樣不加入追蹤 | P1 |
 | F14 | 優惠券同步 | 在 DLsite 頁面上（已登入時），content script 以同源請求呼叫優惠券 API（§5.4），把持有的券存到本機；6 小時最多同步一次，popup 也有「立即同步」按鈕（流程見下方） | P0 |
@@ -70,9 +70,13 @@
 - 最近的通知列最新 3 則，有涵蓋作品的可以按「在儀表板查看」（`dashboard.html?n=`，§6.2），下面附上收不到通知時的說明。沒有追蹤作品時不顯示優惠摘要，沒有通知時不顯示最近的通知。
 - 沒有優惠時分清楚（v0.29）：有現價可以判斷的才寫「追蹤的作品目前沒有優惠」，都還沒有價格寫「還沒有價格資料」，都暫停寫「追蹤的作品都已暫停」。另外註明有幾件還沒有價格、不含幾件暫停追蹤的。
 
-**F11 台幣參考價（v0.28）**
-- 商品 API 的 `locale_price.zh_TW`（四捨五入成整數）存成 `PriceSnapshot.priceTwd`，和日圓現價一起更新。popup、儀表板、試算頁的作品清單、臨時查詢的結果在現價旁邊顯示「約 NT$288」。
-- 只是參考：不自己換算匯率，所以史低、試算的合計、通知都沒有台幣。作品頁徽章也不顯示（DLsite 頁面自己就有）。讀不到時不顯示，不影響同一筆的其他欄位；更新前存的快照要等下一次查價才有。
+**F11 台幣顯示（v0.34，取代 v0.28 的「台幣參考價」）**
+- 金額寫成「NT$282（¥1,386）」：台幣為主、日圓用小字放旁邊（使用者決定；結帳與優惠券門檻都是日圓，要留著核對）。套用到 popup、儀表板、臨時查詢、試算頁的所有金額（現價、原價、史低、距史低、折扣、小計、實付）、走勢圖的縱軸與提示框，以及通知內文（§6.2）。頁面一律用 `components/Money.tsx` 的 `<Money>`，不自己組字串。
+- 匯率 = `currency_price.TWD ÷ currency_price.JPY`，取同一次回應裡日圓金額最大的一件，存成 `exchangeRate`（§5.3）。和價格同一次寫入（§4.2），臨時查詢查到時也更新。不另外向匯率服務請求，也不增加權限。DLsite 的匯率會變動（2026-11-23 是 0.2075、12-26 是 0.2037），但多久更新一次沒有文件。
+- 只在顯示時換算：價格、史低、目標價、試算、匯出都照樣用日圓儲存與計算。史低與過去的走勢也用目前的匯率換算，走勢圖上寫明。每個金額各自四捨五入到元，相加可能差 1 元。
+- 目標價用日圓輸入，旁邊寫「約 NT$…」：用台幣的話，價格沒變、匯率變了也會達標。
+- 每個有金額的頁面寫一次用的匯率與取得時間，超過 24 小時沒有更新就標示。還沒有匯率（更新後第一次查價之前，或讀不到 `currency_price`）時只寫日圓並說明；這次讀不到就沿用上一次的。
+- 不換算的：作品頁徽章（content script 不碰儲存資料）、優惠券的面額與使用條件（要和 DLsite 的「クーポン管理」核對）。
 
 **F15、F16 試算頁（v0.26）**
 - 作品清單裡現價等於史低時（v0.31，判斷同 F7 的「距史低」）：有 DLWatcher 的史低寫「現價就是史低」；只有自己的紀錄寫「現價是追蹤以來最低」，沒有別的價格可以比時寫「還沒有別的價格可以比」。
@@ -155,7 +159,8 @@
 
 ### 3.5 臨時查詢的資料處理
 - 臨時查史低（F12、F13）的結果只放在 `chrome.storage.session`（瀏覽器關閉就清空），快取 24 小時，**不寫進追蹤清單和查價紀錄**。
-- 唯一會留在 `chrome.storage.local` 的是 `dlwatcherLastRequest` 裡的作品編號與請求時間（§3.1 的 23 小時限制要跨瀏覽器重開）。每次寫入與每輪定時查價時刪掉超過 24 小時的，所以查過的編號最多留 24 小時再加一個查價週期（瀏覽器沒開的時間另計，v0.20）。
+- 查過哪些作品，唯一會留在 `chrome.storage.local` 的是 `dlwatcherLastRequest` 裡的作品編號與請求時間（§3.1 的 23 小時限制要跨瀏覽器重開）。每次寫入與每輪定時查價時刪掉超過 24 小時的，所以查過的編號最多留 24 小時再加一個查價週期（瀏覽器沒開的時間另計，v0.20）。
+- 查到時一併更新 `exchangeRate`（F11，v0.34）：只有匯率與時間，看不出查了哪一件。
 - 作品頁徽章**不主動發任何網路請求**。已追蹤的作品，徽章只用本機資料（`snapshots`、`history`、`priceLog`）；未追蹤的作品，徽章只顯示「查史低」按鈕。
 - 只有你真的點擊「查史低」（`isTrusted`）時，content script 才送 `lookup {id}`，background 才查 DLsite 與 DLWatcher。
 - `chrome.storage.session` 維持預設存取層級（content script 讀不到），只有 background 讀寫；查詢結果由 background 回覆給 content script。
@@ -269,7 +274,7 @@ MV3 service worker 閒置 30 秒會被終止，記憶體裡的狀態會消失。
 - 擴充功能頁面讀取資料時直接讀 `chrome.storage.local` 與 IndexedDB，並用 `chrome.storage.onChanged` 更新畫面。content script 讀不到 IndexedDB 的擴充功能資料，徽章需要的資料由 background 回覆 `badgeInfo`。
 - IndexedDB 連線處理 `versionchange` 事件：收到就關閉連線並提示重新整理頁面。
 - 同步鎖與 `syncToken` 的「讀取、判斷、寫入」也放在同一個 Promise 佇列裡執行，兩個分頁同時送 `shouldSyncCoupons` 時只有一個拿到 token。
-- **寫入與通知的先後**：以 §4.1 的一批（商品 API 一次最多 100 件）為單位。整批每件作品依 §6.1 處理完後，用**一次** `chrome.storage.local.set({...})` 寫入 `snapshots`、`ruleState`、`notified`、`recentNotifications`，`priceLog` 用一個 IndexedDB transaction 寫入，然後才把這批的候選合併成一則通知並呼叫 `chrome.notifications.create`。service worker 若在中間被終止，寧可漏發也不重複發；漏發的通知仍在「最近的通知」看得到。跨批次不合併（一輪查價最多 10 批，可能出現多則通知）。§4.1 拆半找壞編號時，每一個成功寫回的一半各算一批（v0.15）。（每件各寫一次的話，1,000 件要序列化 1,000 次整份資料；一次 `set` 寫多個 key 是否不可分割，見 §10.3。）
+- **寫入與通知的先後**：以 §4.1 的一批（商品 API 一次最多 100 件）為單位。整批每件作品依 §6.1 處理完後，用**一次** `chrome.storage.local.set({...})` 寫入 `snapshots`、`ruleState`、`notified`、`recentNotifications`、`exchangeRate`（F11），`priceLog` 用一個 IndexedDB transaction 寫入，然後才把這批的候選合併成一則通知並呼叫 `chrome.notifications.create`。service worker 若在中間被終止，寧可漏發也不重複發；漏發的通知仍在「最近的通知」看得到。跨批次不合併（一輪查價最多 10 批，可能出現多則通知）。§4.1 拆半找壞編號時，每一個成功寫回的一半各算一批（v0.15）。（每件各寫一次的話，1,000 件要序列化 1,000 次整份資料；一次 `set` 寫多個 key 是否不可分割，見 §10.3。）
 - **清理**：移除追蹤時刪掉該作品的 `RuleState`、`snapshots`（`priceLog` 與 `history` 保留，重新追蹤時還能用；`history` 有 `dlwatcherLastRequest` 擋著，23 小時內重新追蹤不會再請求；DLWatcher 查詢途中被移除的，查到的 `history` 也照存，v0.20）；每次同步優惠券後，刪掉已不存在的 `coupon.key` 的 `RuleState` 與 `Settings.reservedCouponKeys`。
 
 ---
@@ -295,7 +300,7 @@ GET https://www.dlsite.com/maniax/product/info/ajax?product_id=RJ001,RJ002,...&c
 | `discount_end_date` | `11/26 13:59` | 折扣截止（沒有年份，日本時間，補年份規則見 §5.5） |
 | `campaign_id` | `t825ai` | 判斷是不是同一檔活動；可能是空的（§6） |
 | `default_point_rate` | 6 | 點數回饋率 |
-| `locale_price` | `{ "en_US": 8.73, "zh_TW": 288, ... }` | 各幣別參考價，對應 `price`。只讀 `zh_TW`（F11）；形狀不對時當作沒有（v0.28） |
+| `currency_price` | `{ "JPY": 1386, "TWD": 287.6294436258742, ... }` | 各幣別換算值（沒有四捨五入），對應 `price`。只讀 `JPY` 與 `TWD` 推算匯率（F11，v0.34）；形狀不對時當作沒有，不影響同一筆的其他欄位。同一次回應裡每件作品的比值相同（2026-11-23 實測 2 件） |
 | `is_sold_out` / `sales_end_info` | | 下架或停售判斷 |
 | `site_id` / `work_type` | `home` / `SOU` | 樓層與作品形式，用來比對券的適用範圍。試算以這裡的 `site_id` 為準，不用網址判斷的分站 |
 | `custom_genres` | `["20261016coupon50", ...]` | **作品被列入哪些活動分類**。券的 `custom_genre` 條件就是比對這裡 |
@@ -352,6 +357,7 @@ GET https://dlwatcher.com/product/{作品編號}.json
 | `lastCart` | `storage.local` | `{ ids: string[]; at: string }`（最近一次 `cartSnapshot`，F15「從購物車選擇」用） | 否 |
 | `untracked` | `storage.local` | `[id, at][]`（你在擴充功能裡移除的作品，F2 不加回來；最多 1,000 筆、保留 180 天） | 否 |
 | `lastManualSyncAt` | `storage.local` | `string`（§3.2.4 `syncCouponsNow` 冷卻） | 否 |
+| `exchangeRate` | `storage.local` | `ExchangeRate`（F11，v0.34） | 否 |
 | `recheckAt` | `storage.local` | `[id, at][]`（§3.2.4 `recheck` 冷卻；查已追蹤但沒有價格的作品也共用，§3.5） | 否 |
 | `seenDocuments` | `storage.session` | `{ badge, cart, track }`，各是 `[documentId, at][]`（§3.2.4） | 否 |
 | `rateCounters` | `storage.session` | `[key, 這一分鐘的開始時間, 次數][]`，每種訊息的每分鐘計數（§3.2.4；`badgeInfo` 依分頁分開） | 否 |
@@ -407,8 +413,14 @@ interface PriceSnapshot {
   pointRate: number;
   couponFacts: CouponFacts;
   bulkbuyKey?: string;     // 組合折扣活動（bulkbuy_key），試算頁提示用（v0.26）
-  priceTwd?: number;       // 台幣參考價（locale_price.zh_TW），對應同一次查到的 price（F11，v0.28）
+  priceTwd?: number;       // v0.34 起不再寫入也不使用；schema 還留著，以前存的快照才不會整筆驗證失敗
   checkedAt: string;
+}
+
+// 匯率（key: "exchangeRate"，F11，v0.34）
+interface ExchangeRate {
+  twdPerJpy: number;       // 1 日圓等於多少台幣，0.05～1；範圍外的一定是資料有問題，不採用
+  at: string;              // 查到的時間，和同一次查價的 checkedAt 相同
 }
 
 // 作品的用券相關資訊（來自 §5.1 商品 API，存在 PriceSnapshot.couponFacts）
@@ -688,6 +700,7 @@ GET https://www.dlsite.com/home/mypage/coupon/list/ajax
 - 內文：作品名稱、現價／原價、折扣、和史低差多少、截止時間。
 - 通知一律用擴充功能內建圖示（`public/icon/128.png`，也是擴充功能的圖示），不顯示作品縮圖（`iconUrl` 用遠端網址不可靠，service worker 也不能產生 blob URL）。
 - 內文的實際格式（M4）：單一作品是「作品名稱／¥990（原價 ¥1,980，50% OFF）／比史低再低 ¥xxx（或「和史低同價」「比史低高 ¥xxx」）／截止 M/D HH:mm（使用者的時區）」，一行一項；沒有史低基準時省略那一行。「和史低差多少」比的是**這段優惠之前**的最低價：DLWatcher 的史低與最近特價會包含進行中的這段優惠（§5.2：進行中特價的 `end` 是最後看到的時間），所以 `end ≥ episode.startedAt` 的期間不算，自己的紀錄同 §6.1 第 4 步（v0.16，M4 審查：否則真的創新低也常寫成「和史低同價」）。這只影響內文；`lowest` 的條件照 §6.1 第 4 步（用 ≤ 比較，含不含這段優惠結果相同）。多件是「N 個追蹤作品正在特價」（每件都有的規則依 特價 → 史低 → 低於目標價 → 即將截止 選第一個，都沒有共同的就是「有新的優惠」），加前 3 件的「・名稱 ¥價格」與「…還有 N 件」。標題依序列出這則通知涵蓋的規則（「DL_Assistant：特價、史低」）。
+- 金額以台幣為主（F11，v0.34）：「NT$205（¥990，原價 ¥1,980，50% OFF）」「比史低再低 NT$40（¥198）」，多件時是「・名稱 NT$205（¥990）」，用同一次查價的匯率。還沒有匯率時是上面的日圓格式。`couponExpiring` 的面額不換算。「最近的通知」存的是送出當時的文字，不會跟著匯率變。
 - `notificationId` 對應到 `RecentNotification.ids`。點擊時 background 用 `notificationId` 查 `recentNotifications`，網址自己組，不用通知裡的任何文字；查不到就只關掉通知。單一作品時用 `buildWorkUrl()` 開啟作品頁（§3.4，分站取追蹤清單的 `site`）；多件合併時開啟 `dashboard.html?n=<notificationId>`，儀表板要求 `searchParams.getAll('n').length === 1`、長度 ≤ 64，而且是 `recentNotifications` 裡存在的 ID 才篩選；`couponExpiring` 的通知開啟試算頁 `planner.html`（`ExtPageUrl`；v0.26，M8 之前是開儀表板）。
 - `couponExpiring` 的內文（v0.21）：同一次判斷的券合併成一則。一張時是「券名／30% OFF，到期 M/D HH:mm／N 件追蹤作品適用／（你設定為留著不用）」，只有特價中的作品符合、券又沒寫清楚時第三行是「N 件追蹤作品可能適用（特價中能不能用不明，請看使用條件）」（v0.24），`usage` 有值時加一行「次數 count／limit」（v0.25；count 是 0 或不小於 limit 時，兩種解讀剛好相反，後面註明「用完與否不明」），多張時是「N 張優惠券 7 天內到期」加前 3 張與「…還有 N 張」。開了「通知不顯示作品名稱」時券名也不顯示，只寫張數。
 - popup 與儀表板顯示「最近的通知」，系統通知被 Windows 擋掉時也看得到。設定頁加一句：「如果收不到通知，請確認 Windows 設定 → 系統 → 通知裡的 Google Chrome 已開啟。」
@@ -781,6 +794,7 @@ DL_Assistant/
 │  │  ├─ planner/worker.ts      # 件數多時在 Web Worker 裡計算
 │  │  ├─ storage.ts             # storage / IndexedDB 存取層（寫入只在 background）
 │  │  ├─ deals.ts               # popup 的優惠摘要（F9，純函式）
+│  │  ├─ money.ts               # 日圓換算台幣與金額文字（F11，純函式；頁面與通知共用）
 │  │  ├─ export.ts              # 匯出檔的內容與檔名（F10，純函式）
 │  │  ├─ rules.ts               # isOnSale、通知規則引擎（§6.1 的處理步驟，純函式）
 │  │  ├─ notify.ts              # 通知內容（清理作品名稱、合併）、chrome.notifications.create、點擊（§6.2）
@@ -798,11 +812,11 @@ DL_Assistant/
 │     ├─ NavLink.tsx            # nav.ts 常數的連結
 │     ├─ WorkImage.tsx          # 作品圖片；唯一可以寫 <img> 的元件（§3.2.2）
 │     ├─ LookupPanel.tsx        # 臨時查史低的結果（popup、lookup.html 共用）
-│     ├─ TwdPrice.tsx           # 台幣參考價（F11）
+│     ├─ Money.tsx              # 金額：台幣為主、附日圓；匯率的讀取與說明（F11）
 │     ├─ SettingToggle.tsx      # 設定的開關與說明（popup、設定頁共用）
 │     └─ ExportButton.tsx       # 匯出下載（blob: 網址的 <a download>，§3.7）
 └─ tests/                       # Vitest 測試；fixtures/ 放去識別化的 API 回應範例
-   ├─ e2e/                      # Chrome 實機驗證（CDP pipe，不用 puppeteer）：verify-m1.ts、verify-m2.ts（假的 DLsite 頁面）、verify-m3.ts（假的商品 API 與 DLWatcher）、verify-m4.ts（通知與 storage 寫入的不可分割性）、verify-m5.ts（儀表板）、verify-m6.ts（徽章與臨時查詢）、verify-m7.ts（優惠券同步）、verify-m8.ts（購買試算）、verify-m9.ts（匯出、台幣參考價、popup 摘要）、verify-m10.ts（設定頁）、check-context-menu.ts（原生右鍵選單，要有桌面的 Windows）、check-dev-csp.ts
+   ├─ e2e/                      # Chrome 實機驗證（CDP pipe，不用 puppeteer）：verify-m1.ts、verify-m2.ts（假的 DLsite 頁面）、verify-m3.ts（假的商品 API 與 DLWatcher）、verify-m4.ts（通知與 storage 寫入的不可分割性）、verify-m5.ts（儀表板）、verify-m6.ts（徽章與臨時查詢）、verify-m7.ts（優惠券同步）、verify-m8.ts（購買試算）、verify-m9.ts（匯出、台幣顯示、popup 摘要）、verify-m10.ts（設定頁）、check-context-menu.ts（原生右鍵選單，要有桌面的 Windows）、check-dev-csp.ts
    └─ lint-fixtures/            # 每一種違規寫法的範例檔與應該擋下它的規則，CI 確認 ESLint 都會報錯（§3.4）
       └─ content/               # content script 專用的 DOM 寫法範例（§3.2.5）
 ```
@@ -823,7 +837,7 @@ DL_Assistant/
 | M6 作品頁徽章與臨時查詢（✅ 2026-12-22，v0.20 依審查修正；DLsite 頁面、商品 API 與 DLWatcher 是 CDP 回應的假資料，`verify:m6` 在 Chrome 159 上 30/30 通過；右鍵選單的原生選單用 `check-context-menu.ts` 確認。另外在一件作品的真實作品頁（未登入）確認過徽章的位置、不被頁面移除、查詢能用。沒有驗證到：登入狀態、手機版頁面上的徽章、真正的 popup 視窗，見 verification.md） | 作品頁史低徽章、「查史低」按鈕、popup 查詢、右鍵選單與 `lookup.html` | 未追蹤的作品也查得到史低，而且追蹤清單沒有多出東西；開啟 10 個作品頁（含未追蹤），開發者工具的網路面板裡擴充功能沒有發出任何請求（M7 之後：優惠券同步除外，最多一次） |
 | M7 優惠券同步（✅ 2026-12-25，v0.23 依審查修正；**「和クーポン管理一致」還沒有用真的帳號核對**：DLsite 頁面與優惠券 API 都是 CDP 回應的假資料，回應內容照 §5.4 的欄位表寫，`verify:m7` 在 Chrome 159 上 23/23 通過。真實環境只確認過未登入時的回應。登入後的實際回應、登入但沒有券時的回應、`distribute_targets` 的形狀都沒有驗證，見 verification.md） | content script 呼叫優惠券 API、`requestCouponSync` 與同步鎖、立即同步、到期提醒 | 在任一 DLsite 頁面觸發同步後，擴充功能裡的券和「マイページ → クーポン管理」顯示的一致；`[]`、全部解析失敗、未登入三種情況本機的券都保留；重複送同一個 `syncToken` 被拒絕；連按「立即同步」只發一次請求；未登入時 1 小時內不重試；`pendingManual` 過期後不能略過 6 小時 |
 | M8 購買試算（✅ 2026-12-25，v0.27 依審查修正；`verify:m8` 在 Chrome 159 上 26/26 通過，作品、券、購物車都是假資料；**還沒有用真的帳號的券、也沒有和 DLsite 購物車的金額比對過**，§10.2 的用券規則仍是預設值） | 先確認 WXT 能打包 Web Worker；§12 最佳化演算法、試算頁面、比較表 | 用 10 件作品＋3～5 張券（含一次性券）測試，結果和暴力窮舉一致；1 張可重複使用券配 4 件作品得到 1 單；`k′ > 8` 的反例選到效益最大的券；實測 n = 15、`k′` = 0／4／8 的計算時間並記錄 |
-| M9 匯出、台幣參考價與 popup（✅ 2026-12-25；v0.29 依審查修正；`verify:m9` 在 Chrome 159 上 20/20 通過，追蹤清單、查價紀錄與 API 回應都是假資料，匯出檔真的下載後讀回檢查。真正的 popup 視窗沒有測過，只測過開在分頁裡的 `popup.html`） | F10 匯出（`ExportButton`）、F11 台幣參考價、F9 popup 的優惠摘要與最近的通知 | 匯出檔不含優惠券與設定；`ExportButton` 以外的元件寫 `<a>` 會被 lint 擋下 |
+| M9 匯出、台幣參考價與 popup（✅ 2026-12-25；v0.29 依審查修正；v0.34 起金額改成以台幣為主；`verify:m9` 在 Chrome 159 上 22/22 通過，追蹤清單、查價紀錄與 API 回應都是假資料，匯出檔真的下載後讀回檢查。真正的 popup 視窗沒有測過，只測過開在分頁裡的 `popup.html`） | F10 匯出（`ExportButton`）、F11 台幣參考價、F9 popup 的優惠摘要與最近的通知 | 匯出檔不含優惠券與設定；`ExportButton` 以外的元件寫 `<a>` 會被 lint 擋下 |
 | M10 設定頁（✅ 2026-12-25；v0.33 依審查修正；`verify:m10` 在 Chrome 159 上 21/21 通過，DLsite 頁面、商品 API 與 DLWatcher 都是 CDP 回應的假資料，不連網。沒有驗證到：Windows 鎖定畫面實際顯示的通知、在 `chrome://extensions` 按「擴充功能選項」、螢幕閱讀器、真正的 popup 視窗） | F17 設定頁、manifest 的 `options_ui` | 每一項設定都改得動而且存得下來；連續改好幾項不會互相蓋掉；改查價週期後 alarm 跟著重建；§3.3 的說明都有寫，而且和實際行為一致 |
 | 第二階段（選做） | Python ＋ GitHub Actions 每日查價，推播到 Discord / Telegram；試算超過 15 件時的近似解；F10 匯入（§3.7 的草案）；「折扣又加深」通知；用 `declarativeNetRequest` 擋下擴充功能發起的領券導覽（§11） | 瀏覽器沒開也收得到通知 |
 

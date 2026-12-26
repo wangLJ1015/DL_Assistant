@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { isWorkId, normalizeImageUrl } from '../ids';
 import { intIn, optionalText, summarizeIssues, truncateChars } from '../schema';
 import { resolveDiscountEnd } from '../dates';
-import type { PriceSnapshot, TrackedItem } from '../models';
+import { exchangeRateSchema, type ExchangeRate, type PriceSnapshot, type TrackedItem } from '../models';
 
 /** 一件作品的欄位（未列出的欄位由 zod 去掉）。2026-11-23 實測：沒有打折時 discount_rate、campaign_id、discount_end_date 不出現。 */
 export const productEntrySchema = z.object({
@@ -23,9 +23,9 @@ export const productEntrySchema = z.object({
   is_noreduction: z.boolean(),
   /** 組合折扣（まとめ買い）活動；只用來在試算頁提示，看不懂時當作沒有，不影響這一筆的其他欄位。 */
   bulkbuy_key: optionalText(100).catch(undefined),
-  /** 各幣別參考價；只用台幣（F11），看不懂時當作沒有。不是台幣的不讀。 */
-  locale_price: z
-    .object({ zh_TW: z.number().min(0).max(1_000_000) })
+  /** 各幣別換算值（沒有四捨五入）；只讀日圓與台幣來推算匯率（F11）。看不懂時當作沒有，不影響這一筆的其他欄位。 */
+  currency_price: z
+    .object({ JPY: z.number().min(0).max(1_000_000), TWD: z.number().min(0).max(1_000_000) })
     .optional()
     .catch(undefined),
 });
@@ -93,6 +93,21 @@ export function parseProductInfoResponse(text: string, requestedIds: readonly st
 }
 
 /**
+ * F11：由商品 API 的 currency_price 推算匯率（TWD ÷ JPY）。同一次回應裡每件作品的匯率相同（實測）；
+ * 取日圓金額最大的一件，就算 DLsite 以後改成四捨五入的值，誤差也最小。沒有可用的資料時回傳 undefined，沿用上一次的。
+ */
+export function exchangeRateFrom(infos: Iterable<ProductInfo>, at: string): ExchangeRate | undefined {
+  let best: { JPY: number; TWD: number } | undefined;
+  for (const { entry } of infos) {
+    const c = entry.currency_price;
+    if (c && c.JPY > (best?.JPY ?? 0)) best = c;
+  }
+  if (!best) return undefined;
+  const r = exchangeRateSchema.safeParse({ twdPerJpy: best.TWD / best.JPY, at });
+  return r.success ? r.data : undefined;
+}
+
+/**
  * API 資料 → 本次快照（§6.1 第 1 步）。`episode` 先沿用上次的值，由 rules.ts 的 evaluateWork()（§6.1 第 3 步）重新決定。
  */
 export function toSnapshot(info: ProductInfo, prev: PriceSnapshot | undefined, checkedAt: string): PriceSnapshot | undefined {
@@ -121,7 +136,6 @@ function availableFrom(info: ProductInfo, checkedAt: string, prev?: PriceSnapsho
   };
   if (e.campaign_id !== undefined) snap.campaignId = e.campaign_id;
   if (e.bulkbuy_key !== undefined) snap.bulkbuyKey = e.bulkbuy_key;
-  if (e.locale_price !== undefined) snap.priceTwd = Math.round(e.locale_price.zh_TW);
   if (e.discount_end_date !== undefined) {
     const end = resolveDiscountEnd(e.discount_end_date, checkedAt);
     if (end.kind === 'known') snap.discountEnd = end.iso;
