@@ -392,6 +392,16 @@ async function main() {
     await setLocal(popup, { lastCart: { ids: [1, 2, 6, 7].map(workId), at: at(-1000) } });
     const planner = await openTab(`${EXT}/planner.html`);
     await until(planner, `document.querySelector('[data-testid="add-cart"]')`, 'planner page');
+    const beforePick = (await evaluate(
+      cdp,
+      planner,
+      `[document.querySelectorAll('[data-testid="money"]').length, document.querySelectorAll('[data-testid="rate-note"]').length]`,
+    )) as number[];
+    record(
+      '試算頁還沒選作品時就有金額，也要寫出用的匯率（F11，v0.36）',
+      beforePick[0]! > 0 && beforePick[1] === 1,
+      `${beforePick[0]} 個金額、${beforePick[1]} 個匯率說明`,
+    );
     await click(planner, '[data-testid="add-cart"]');
     // 4 件 ¥1,000、10% 的券：不用券 ¥4,000、用券 ¥3,600
     await until(planner, `document.querySelector('[data-plan="best"] [data-testid="paid"]')?.textContent.includes('¥3,600')`, 'plan');

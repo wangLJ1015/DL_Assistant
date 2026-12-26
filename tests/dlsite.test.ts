@@ -197,6 +197,17 @@ describe('exchangeRateFrom (F11)', () => {
     expect(rateOf(currency)).toBeUndefined();
   });
 
+  it('one work with a broken amount does not hide the others, however expensive it is (v0.36)', () => {
+    expect(rateOf({ JPY: 1000, TWD: 200 }, { JPY: 2000, TWD: 0 })?.twdPerJpy).toBe(0.2);
+    expect(rateOf({ JPY: 5000, TWD: 9999 }, { JPY: 1000, TWD: 200 })?.twdPerJpy).toBe(0.2);
+  });
+
+  it('the same rate derived from different prices is the same number (v0.36)', () => {
+    // 除法的最後一位會不同；數值一變，開著的走勢圖就會重建
+    const rates = Array.from({ length: 300 }, (_, i) => (i + 1) * 11).map((yen) => rateOf({ JPY: yen, TWD: yen * 0.20374898125509372 })!);
+    expect(new Set(rates.map((r) => r.twdPerJpy)).size).toBe(1);
+  });
+
   it('no works → no rate', () => {
     expect(exchangeRateFrom([], AT)).toBeUndefined();
   });

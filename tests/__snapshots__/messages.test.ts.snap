@@ -476,6 +476,14 @@ exports[`message schemas > are locked by snapshot (adding a message must update 
               "showBadge": {
                 "type": "boolean",
               },
+              "theme": {
+                "enum": [
+                  "system",
+                  "light",
+                  "dark",
+                ],
+                "type": "string",
+              },
               "treatUnknownDiscountedAsUsable": {
                 "type": "boolean",
               },

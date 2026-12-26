@@ -5,6 +5,9 @@ import { browser } from 'wxt/browser';
 import { CouponPanel } from '../../components/CouponPanel';
 import { ExportButton } from '../../components/ExportButton';
 import { Money, RateNote, useRate } from '../../components/Money';
+import { ThemeSwitch } from '../../components/Theme';
+import { BUTTON, BUTTON_QUIET } from '../../components/ui';
+import { useClock } from '../../components/useClock';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import type { ExtMessage } from '../../lib/messages';
@@ -30,7 +33,7 @@ import {
   summarizeLowest,
   type Trend,
 } from '../../lib/history';
-import { hasOtherPrice } from '../../lib/deals';
+import { countPriced, endsSoon, findDeals, hasOtherPrice } from '../../lib/deals';
 import { extPageUrl, openTab } from '../../lib/nav';
 import { formatTwd, toTwd } from '../../lib/money';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
@@ -115,9 +118,9 @@ interface RowView {
 }
 
 function Banner({ tone, testId, children }: { tone: 'warn' | 'info'; testId?: string; children: ReactNode }) {
-  const cls = tone === 'warn' ? 'bg-amber-100 text-amber-900' : 'bg-blue-50 text-blue-900';
+  const cls = tone === 'warn' ? 'bg-warn-soft text-warn' : 'bg-accent-soft text-ink';
   return (
-    <p role={tone === 'warn' ? 'alert' : 'status'} className={`mb-2 rounded px-3 py-2 text-sm ${cls}`} data-testid={testId}>
+    <p role={tone === 'warn' ? 'alert' : 'status'} className={`mb-3 rounded-xl px-4 py-2.5 text-sm ${cls}`} data-testid={testId}>
       {children}
     </p>
   );
@@ -126,19 +129,19 @@ function Banner({ tone, testId, children }: { tone: 'warn' | 'info'; testId?: st
 /** 史低並列：DLWatcher 與自己的紀錄兩個數字（§3.6）。 */
 function LowestDetail({ history, log, settings }: { history: HistoryRecord | undefined; log: PriceLogEntry[]; settings: Settings }) {
   const s = summarizeLowest(history, log, settings);
-  if (!s.dlwatcher && !s.own) return <span className="text-gray-500">還沒有史低資料</span>;
+  if (!s.dlwatcher && !s.own) return <span className="text-ink-muted">還沒有史低資料</span>;
   return (
-    <div className="space-y-0.5" data-testid="lowest">
+    <div className="space-y-1" data-testid="lowest">
       {s.dlwatcher && (
         <div data-testid="lowest-dlwatcher">
-          DLWatcher 史低 <Money yen={s.dlwatcher.price} className="font-bold text-gray-900" />（{localDate(s.dlwatcher.start)}〜
-          {localDate(s.dlwatcher.end)}）<span className="ml-1 text-gray-400">資料取得於 {localDate(s.dlwatcher.fetchedAt)}</span>
-          {s.dlwatcher.divergent && <span className="ml-1 text-amber-700">DLWatcher 資料與自己的紀錄差異很大</span>}
+          DLWatcher 史低 <Money yen={s.dlwatcher.price} className="font-semibold text-ink" />（{localDate(s.dlwatcher.start)}〜
+          {localDate(s.dlwatcher.end)}）<span className="ml-1 text-ink-muted">資料取得於 {localDate(s.dlwatcher.fetchedAt)}</span>
+          {s.dlwatcher.divergent && <span className="ml-1 text-warn">DLWatcher 資料與自己的紀錄差異很大</span>}
         </div>
       )}
       {s.own && (
         <div data-testid="lowest-own">
-          {s.dlwatcher ? '自己的紀錄' : '史低'} <Money yen={s.own.price} className="font-bold text-gray-900" />
+          {s.dlwatcher ? '自己的紀錄' : '史低'} <Money yen={s.own.price} className="font-semibold text-ink" />
           （自 {localDate(s.own.since)} 開始追蹤以來的最低價）
         </div>
       )}
@@ -168,11 +171,11 @@ function TargetEditor({ item, onError }: { item: TrackedItem; onError: (reason: 
   // 目標價用日圓：用台幣的話，價格沒變、匯率變了也會達標（F11）
   const typed = /^\d{1,7}$/.test(value.trim()) ? Number(value) : undefined;
   return (
-    <span className="inline-flex items-center gap-1">
-      <span className="text-gray-600">目標價（日圓）</span>
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <span className="text-ink-soft">目標價（日圓）</span>
       <input
         type="number"
-        className="w-24 rounded border border-gray-300 px-2 py-0.5"
+        className="w-28 rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-ink tabular-nums focus-visible:outline-2 focus-visible:outline-accent"
         aria-label={`${item.id} 目標價`}
         value={value}
         min={0}
@@ -184,15 +187,15 @@ function TargetEditor({ item, onError }: { item: TrackedItem; onError: (reason: 
         }}
       />
       {rate && typed !== undefined && (
-        <span className="text-gray-500" data-testid="target-twd">
+        <span className="text-ink-muted tabular-nums" data-testid="target-twd">
           約 {formatTwd(toTwd(typed, rate))}
         </span>
       )}
-      <button type="button" className="rounded bg-gray-200 px-2 py-0.5 text-xs disabled:opacity-50" disabled={busy} onClick={submit}>
+      <button type="button" className={BUTTON} disabled={busy} onClick={submit}>
         設定
       </button>
       {item.targetPrice !== undefined && (
-        <button type="button" className="text-xs text-gray-500 hover:underline" disabled={busy} onClick={() => void save(undefined)}>
+        <button type="button" className={BUTTON_QUIET} disabled={busy} onClick={() => void save(undefined)}>
           清除
         </button>
       )}
@@ -203,6 +206,8 @@ function TargetEditor({ item, onError }: { item: TrackedItem; onError: (reason: 
 const REASON_WITH_TARGET: Record<string, string> = { ...REASON_TEXT, invalidTarget: '目標價請輸入 0～1,000,000 的整數' };
 const describe = (reason: string): string => REASON_WITH_TARGET[reason] ?? reasonText(reason) ?? '操作失敗，請稍後再試';
 
+const PAGE = 'mx-auto max-w-6xl px-4 py-6 text-sm text-ink sm:px-6';
+
 export function App() {
   const { data, dbOutdated } = useDashboardData();
   const lockFailed = useStorageLockFailed();
@@ -211,7 +216,8 @@ export function App() {
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
 
   const filter = useNotificationFilter(data?.recent ?? []);
-  const nowMs = Date.now();
+  // 頁面一直開著時，特價也會截止：標示與摘要數字要跟著時間變
+  const nowMs = useClock();
 
   const run = useCallback(async (id: string, msg: ExtMessage) => {
     setBusy((s) => new Set(s).add(id));
@@ -246,41 +252,37 @@ export function App() {
 
   if (!data)
     return (
-      <main className="mx-auto max-w-5xl p-4 text-sm text-gray-900">
-        <p className="text-gray-500">載入中…</p>
+      <main className={PAGE}>
+        <p className="text-ink-muted">載入中…</p>
       </main>
     );
   const pausedSince = dlwatcherPausedSince(data.settings);
 
   return (
-    <main className="mx-auto max-w-5xl p-4 text-sm text-gray-900">
-      <div className="mb-3 flex items-center justify-between">
-        <h1 className="text-lg font-bold">DL_Assistant 儀表板</h1>
-        <div className="flex gap-1">
-          <button
-            type="button"
-            className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
-            onClick={() => void openTab(extPageUrl('planner'))}
-          >
+    <main className={PAGE}>
+      <header className="mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <h1 className="flex items-center gap-2.5 text-xl font-semibold tracking-tight">
+          <Logo />
+          DL_Assistant 儀表板
+        </h1>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <ThemeSwitch onError={(reason) => setError(describe(reason))} />
+          <button type="button" className={BUTTON} onClick={() => void openTab(extPageUrl('planner'))}>
             購買試算
           </button>
-          <button
-            type="button"
-            className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100"
-            onClick={() => void openTab(extPageUrl('options'))}
-          >
+          <button type="button" className={BUTTON} onClick={() => void openTab(extPageUrl('options'))}>
             設定
           </button>
           <ExportButton />
         </div>
-      </div>
+      </header>
 
       {dbOutdated && <Banner tone="warn">擴充功能已更新，請重新整理這個頁面。</Banner>}
       {lockFailed && <Banner tone="warn">這個 Chrome 版本無法限制網頁程式讀取擴充功能的資料。請更新 Chrome。</Banner>}
       {pausedSince && (
         <Banner tone="warn">
           DLWatcher 似乎已停止服務，已改用自己的紀錄（{localDate(pausedSince)} 自動暫停）。
-          <button type="button" className="ml-1 text-blue-700 underline" onClick={() => void run('__dlw', { type: 'resumeDlwatcher' })}>
+          <button type="button" className="ml-1 text-accent underline" onClick={() => void run('__dlw', { type: 'resumeDlwatcher' })}>
             重新開啟
           </button>
         </Banner>
@@ -300,22 +302,29 @@ export function App() {
         </Banner>
       )}
 
+      {data.items.length > 0 && !filter && <Summary data={data} nowMs={nowMs} />}
+
       {rows.length === 0 ? (
-        <p className="text-gray-500">{data.items.length === 0 ? '還沒有追蹤任何作品。' : '這則通知涵蓋的作品都不在追蹤清單裡了。'}</p>
+        <p className={`${CARD} px-4 py-10 text-center text-ink-muted`}>
+          {data.items.length === 0 ? '還沒有追蹤任何作品。' : '這則通知涵蓋的作品都不在追蹤清單裡了。'}
+        </p>
       ) : (
-        <div className="overflow-x-auto rounded border border-gray-200">
+        // relative：表格裡的 sr-only 是絕對定位，沒有這個會跑出捲動區，窄視窗時整頁跟著左右捲
+        <div className={`${CARD} @container relative overflow-x-auto`}>
           <table className="w-full border-collapse text-left">
-            <thead className="bg-gray-50 text-xs text-gray-600">
+            <thead className="bg-raised text-xs whitespace-nowrap text-ink-muted">
               <tr>
-                <th className="p-2 font-medium">作品</th>
-                <th className="p-2 font-medium">現價</th>
-                <th className="p-2 font-medium">原價</th>
-                <th className="p-2 font-medium">折扣</th>
-                <th className="p-2 font-medium">史低</th>
-                <th className="p-2 font-medium">距史低</th>
-                <th className="p-2 font-medium">折扣截止</th>
-                <th className="p-2 font-medium">狀態</th>
-                <th className="p-2"></th>
+                <th className="py-2.5 pr-3 pl-4 font-medium">作品</th>
+                <th className="px-2 py-2.5 font-medium xl:px-3">現價</th>
+                <th className="px-2 py-2.5 font-medium xl:px-3">原價</th>
+                <th className="px-2 py-2.5 font-medium xl:px-3">折扣</th>
+                <th className="px-2 py-2.5 font-medium xl:px-3">史低</th>
+                <th className="px-2 py-2.5 font-medium xl:px-3">距史低</th>
+                <th className="px-2 py-2.5 font-medium xl:px-3">折扣截止</th>
+                <th className="px-2 py-2.5 font-medium xl:px-3">狀態</th>
+                <th className="sticky right-0 bg-raised py-2.5 pr-4 pl-2">
+                  <span className="sr-only">展開走勢與設定</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -338,15 +347,61 @@ export function App() {
       )}
 
       {rows.length > 0 && <RateNote />}
-      <CouponPanel list />
-      <RecentNotifications recent={data.recent} />
+      {/* 沒有通知時優惠券佔滿整行 */}
+      <div className={`mt-6 grid items-start gap-4 ${data.recent.length > 0 ? 'lg:grid-cols-2' : ''}`}>
+        <CouponPanel list />
+        <RecentNotifications recent={data.recent} />
+      </div>
     </main>
+  );
+}
+
+const CARD = 'rounded-xl border border-line bg-surface shadow-xs';
+
+function Logo() {
+  return (
+    <svg viewBox="0 0 32 32" className="size-8 shrink-0" aria-hidden="true">
+      <rect width="32" height="32" rx="9" className="fill-accent-solid" />
+      <path d="M7 10.5h6v5.5h6v5.5h6" className="fill-none stroke-white stroke-[2.5]" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** 表格上方的摘要數字（v0.35）。「有優惠」的判斷和 popup 的優惠摘要相同（F9），兩邊的件數才會一致。 */
+function Summary({ data, nowMs }: { data: Data; nowMs: number }) {
+  const counts = countPriced(data.items, data.snapshots);
+  const deals = findDeals(data.items, data.snapshots, data.histories, data.logs, data.settings, nowMs);
+  const lowest = deals.filter((d) => d.tags.includes('lowest') || d.tags.includes('ownLowest')).length;
+  const ending = deals.filter((d) => endsSoon(d.snapshot, nowMs)).length;
+  const notes = [
+    ...(counts.unpriced > 0 ? [`其中 ${counts.unpriced} 件沒有現價`] : []),
+    ...(counts.paused > 0 ? [`另有 ${counts.paused} 件暫停`] : []),
+  ];
+  const tiles = [
+    { id: 'tracked', label: '追蹤中', value: counts.priced + counts.unpriced, note: notes.join('、') || '定時查價' },
+    { id: 'deals', label: '有優惠', value: deals.length, note: `特價中或低於目標價${counts.paused > 0 ? '，不含暫停的' : ''}` },
+    { id: 'lowest', label: '史低特價', value: lowest, note: '含追蹤以來最低' },
+    { id: 'ending', label: '即將截止', value: ending, note: '特價剩不到 24 小時' },
+  ];
+  return (
+    <dl className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4" aria-label="追蹤清單摘要" data-testid="summary">
+      {tiles.map((t) => (
+        <div key={t.id} className={`${CARD} px-4 py-3`} data-testid={`summary-${t.id}`}>
+          <dt className="text-xs text-ink-muted">{t.label}</dt>
+          <dd>
+            <span className={`text-2xl font-semibold ${t.value === 0 ? 'text-ink-muted' : ''}`}>{t.value}</span>
+            <span className="ml-1 text-xs text-ink-muted">件</span>
+            <span className="mt-0.5 block text-xs text-ink-muted">{t.note}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
 function NavClearFilter() {
   // 清除篩選：回到沒有查詢參數的儀表板。用 WorkLink 不行（那是作品頁），這裡用純文字提示重新開啟即可。
-  return <span className="ml-2 text-xs text-blue-900">（移除網址的 ?n= 參數即可看全部）</span>;
+  return <span className="ml-2 text-xs text-ink-soft">（移除網址的 ?n= 參數即可看全部）</span>;
 }
 
 /**
@@ -364,14 +419,14 @@ function TrendPanel({ r, trend, settings }: { r: RowView; trend: Trend; settings
   return (
     <section
       ref={ref}
-      className="mt-2 scroll-mt-32 scroll-mb-2 rounded border border-gray-200 bg-white p-3"
+      className="mt-3 scroll-mt-32 scroll-mb-3 rounded-xl border border-line bg-surface p-4"
       aria-label={`${r.item.title || r.item.id} 的價格走勢`}
       data-testid="trend-panel"
     >
-      <h2 className="mb-2 font-bold">
+      <h2 className="mb-3 font-semibold">
         價格走勢
         {hasPrice && (
-          <span className="ml-2 text-xs font-normal text-gray-500">
+          <span className="ml-2 text-xs font-normal text-ink-muted">
             {trend.source === 'dlwatcher' ? 'DLWatcher 走勢（估算）' : '自己的查價紀錄'}
             {rate && '，過去的價格也用目前的匯率換算'}
           </span>
@@ -380,11 +435,11 @@ function TrendPanel({ r, trend, settings }: { r: RowView; trend: Trend; settings
       {hasPrice ? (
         <TrendChart trend={trend} rate={rate} />
       ) : (
-        <p className="text-gray-500" data-testid="trend-empty">
+        <p className="py-6 text-center text-ink-muted" data-testid="trend-empty">
           還沒有走勢資料，查到價格後就會顯示。
         </p>
       )}
-      <div className="mt-2 text-xs text-gray-600">
+      <div className="mt-3 border-t border-line pt-3 text-xs text-ink-soft">
         <LowestDetail history={r.history} log={r.log} settings={settings} />
       </div>
     </section>
@@ -416,57 +471,64 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
   const lastOk = lastAvailableAt(log) ?? (snap?.available ? snap.checkedAt : undefined);
 
   const distance = (() => {
-    if (!snap?.available || !best) return '—';
+    if (!snap?.available || !best) return <span className="text-ink-muted">—</span>;
     const d = snap.price - best.price;
     if (d < 0)
       return (
-        <span className="text-red-600">
+        <span className="font-medium text-sale">
           創新低 <Money yen={-d} stacked />
         </span>
       );
     if (d === 0) {
-      if (low.dlwatcher) return <span className="text-red-600">與史低同價</span>;
+      if (low.dlwatcher) return <span className="font-medium text-sale">與史低同價</span>;
       // 只有自己的紀錄：不說「史低」，而且要有別的價格可以比（v0.30）
-      if (hasOtherPrice(snap, log)) return <span className="text-red-600">追蹤以來最低</span>;
-      return <span title="只有自己的紀錄，而且還沒有別的價格可以比">—</span>;
+      if (hasOtherPrice(snap, log)) return <span className="font-medium text-sale">追蹤以來最低</span>;
+      return (
+        <span className="text-ink-muted" title="只有自己的紀錄，而且還沒有別的價格可以比">
+          —
+        </span>
+      );
     }
     return <Money yen={d} sign="+" stacked />;
   })();
 
   return (
     <>
-      <tr className={`border-t border-gray-100 align-top ${selected ? 'bg-blue-50' : ''}`} data-work-id={item.id}>
-        <td className="max-w-xs p-2">
-          <div className="flex gap-2">
+      <tr
+        className={`border-t border-line align-top tabular-nums transition-colors ${selected ? 'bg-accent-soft' : 'bg-surface hover:bg-raised'}`}
+        data-work-id={item.id}
+      >
+        <td className="max-w-sm min-w-48 py-3 pr-2 pl-4 xl:min-w-60 xl:pr-3">
+          <div className="flex gap-3">
             <WorkLink site={item.site} id={item.id} className="shrink-0">
-              <WorkImage url={item.imageUrl} className="h-12 w-16 rounded object-cover" />
+              <WorkImage url={item.imageUrl} className="h-12 w-16 rounded-lg object-cover xl:h-14 xl:w-[4.75rem]" />
             </WorkLink>
             <div className="min-w-0">
-              <WorkLink site={item.site} id={item.id} className="line-clamp-2 text-blue-700 hover:underline">
+              <WorkLink site={item.site} id={item.id} className="line-clamp-2 font-medium text-ink hover:text-accent hover:underline">
                 {item.title || item.id}
               </WorkLink>
-              <div className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-gray-500">
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
                 <span className="font-mono">{item.id}</span>
-                {item.paused && <span className="rounded bg-gray-200 px-1 text-gray-700">已暫停</span>}
+                {item.paused && <span className="rounded-full bg-line px-2 py-0.5 text-ink-soft">已暫停</span>}
                 {history?.saleCount !== undefined && <span>累計打折 {history.saleCount} 次</span>}
               </div>
             </div>
           </div>
         </td>
-        <td className="p-2">
+        <td className="px-2 py-3 xl:px-3">
           {snap?.available ? (
-            <Money yen={snap.price} className={onSale ? 'font-bold text-red-600' : 'font-bold'} stacked />
+            <Money yen={snap.price} className={`text-base/5 font-semibold ${onSale ? 'text-sale' : 'text-ink'}`} stacked />
           ) : snap ? (
-            <span className="text-gray-500">
+            <span className="text-ink-muted">
               查不到，上次是 <Money yen={snap.price} stacked />
             </span>
           ) : misses > 0 ? (
-            <span className="text-gray-500">查不到這個作品</span>
+            <span className="text-ink-muted">查不到這個作品</span>
           ) : (
-            <span className="text-gray-500">還沒有價格</span>
+            <span className="text-ink-muted">還沒有價格</span>
           )}
         </td>
-        <td className="p-2 text-gray-600">
+        <td className="px-2 py-3 xl:px-3 text-ink-muted">
           {snap && onSale ? (
             <s>
               <Money yen={snap.officialPrice} stacked />
@@ -477,62 +539,81 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
             '—'
           )}
         </td>
-        <td className="p-2">{onSale && snap ? <span className="text-red-600">{snap.discountRate}% OFF</span> : '—'}</td>
-        <td className="p-2">
-          {best ? <Money yen={best.price} className="font-medium" stacked /> : <span className="text-gray-500">—</span>}
+        <td className="px-2 py-3 xl:px-3 whitespace-nowrap">
+          {onSale && snap ? (
+            <span className="rounded-full bg-sale-soft px-2 py-0.5 text-xs font-medium text-sale">{snap.discountRate}% OFF</span>
+          ) : (
+            <span className="text-ink-muted">—</span>
+          )}
         </td>
-        <td className="p-2 whitespace-nowrap" data-testid="distance">
+        <td className="px-2 py-3 xl:px-3">
+          {best ? <Money yen={best.price} className="font-medium" stacked /> : <span className="text-ink-muted">—</span>}
+        </td>
+        <td className="px-2 py-3 xl:px-3 whitespace-nowrap" data-testid="distance">
           {distance}
         </td>
-        <td className="p-2 text-gray-600" data-testid="discount-end">
+        <td className="px-2 py-3 xl:px-3 whitespace-nowrap text-ink-soft" data-testid="discount-end">
           {snap ? discountEndText(snap, nowMs) : '—'}
         </td>
-        <td className="p-2">
+        <td className="px-2 py-3 xl:px-3">
           {suggestWait && (
-            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-800" data-testid="wait-suggest">
+            <span
+              className="rounded-full bg-good-soft px-2 py-0.5 text-xs font-medium whitespace-nowrap text-good"
+              data-testid="wait-suggest"
+            >
               通常還會更便宜
             </span>
           )}
-          {misses >= NOT_FOUND_SUGGEST_REMOVE && <span className="block text-xs text-amber-700">連續 {misses} 次查不到</span>}
+          {misses >= NOT_FOUND_SUGGEST_REMOVE && (
+            <span className="mt-1 block text-xs whitespace-nowrap text-warn">連續 {misses} 次查不到</span>
+          )}
         </td>
-        <td className="p-2 text-right whitespace-nowrap">
-          <button type="button" className="text-xs text-blue-700 hover:underline" onClick={onToggle} aria-expanded={selected}>
+        {/* 視窗窄時表格左右捲，按鈕固定在右邊；底色跟著那一列，才蓋得住捲到下面的字 */}
+        <td className="sticky right-0 bg-inherit py-3 pr-4 pl-2 text-right whitespace-nowrap">
+          <button type="button" className={BUTTON} onClick={onToggle} aria-expanded={selected}>
             {selected ? '收合' : '走勢'}
+            <svg
+              viewBox="0 0 12 12"
+              className={`size-3 fill-none stroke-current stroke-[1.5] transition-transform ${selected ? 'rotate-180' : ''}`}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="m3 4.5 3 3 3-3" />
+            </svg>
           </button>
         </td>
       </tr>
       {trend && (
-        <tr className="bg-blue-50/40">
-          <td colSpan={9} className="p-2">
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <TargetEditor item={item} onError={onError} />
-              <button
-                type="button"
-                className="rounded bg-gray-200 px-2 py-0.5 disabled:opacity-50"
-                disabled={busy}
-                onClick={() => onAction({ type: 'setPaused', id: item.id, paused: !item.paused })}
-              >
-                {item.paused ? '恢復追蹤' : '暫停追蹤'}
-              </button>
-              <button
-                type="button"
-                className="rounded bg-gray-200 px-2 py-0.5 disabled:opacity-50"
-                disabled={busy}
-                onClick={() => onAction({ type: 'recheck', ids: [item.id] })}
-              >
-                重新查價
-              </button>
-              <button
-                type="button"
-                className="text-gray-500 hover:text-red-600 disabled:opacity-50"
-                disabled={busy}
-                onClick={() => onAction({ type: 'untrack', id: item.id })}
-              >
-                移除
-              </button>
-              <span className="ml-auto text-gray-500">{lastOk ? `最後成功查價 ${localDate(lastOk)}` : '還沒有成功查價'}</span>
+        <tr className="bg-accent-soft">
+          <td colSpan={9} className="px-4 pt-1 pb-4">
+            {/* 寬度跟著看得到的範圍（100cqw 是捲動區的寬度），表格比視窗寬時走勢圖才不會被切掉 */}
+            <div className="sticky left-4 w-[calc(100cqw-2rem)]">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <TargetEditor item={item} onError={onError} />
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={() => onAction({ type: 'setPaused', id: item.id, paused: !item.paused })}
+                >
+                  {item.paused ? '恢復追蹤' : '暫停追蹤'}
+                </button>
+                <button type="button" className={BUTTON} disabled={busy} onClick={() => onAction({ type: 'recheck', ids: [item.id] })}>
+                  重新查價
+                </button>
+                <button
+                  type="button"
+                  className={`${BUTTON_QUIET} hover:text-sale`}
+                  disabled={busy}
+                  onClick={() => onAction({ type: 'untrack', id: item.id })}
+                >
+                  移除
+                </button>
+                <span className="ml-auto text-ink-muted">{lastOk ? `最後成功查價 ${localDate(lastOk)}` : '還沒有成功查價'}</span>
+              </div>
+              <TrendPanel r={r} trend={trend} settings={settings} />
             </div>
-            <TrendPanel r={r} trend={trend} settings={settings} />
           </td>
         </tr>
       )}
@@ -544,16 +625,22 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
 function RecentNotifications({ recent }: { recent: RecentNotification[] }) {
   if (recent.length === 0) return null;
   return (
-    <section className="mt-6" aria-label="最近的通知">
-      <h2 className="mb-2 font-bold">最近的通知</h2>
-      <ul className="divide-y divide-gray-100 rounded border border-gray-200" data-testid="recent-notifications">
+    <section className={`${CARD} overflow-hidden`} aria-label="最近的通知">
+      <h2 className="px-4 pt-3 pb-3 font-semibold">最近的通知</h2>
+      {/* 最多 50 則：在區塊裡捲動，不把頁面拉得很長 */}
+      <ul
+        className="max-h-[32rem] divide-y divide-line overflow-y-auto border-t border-line"
+        tabIndex={0}
+        aria-label="最近的通知清單"
+        data-testid="recent-notifications"
+      >
         {recent.map((n) => (
-          <li key={n.notificationId} className="p-2 text-sm">
+          <li key={n.notificationId} className="px-4 py-3 text-sm">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium">{n.rules.map((r) => NOTICE_LABELS[r]).join('、')}</span>
-              <span className="text-xs text-gray-400">{localDate(n.at)}</span>
+              <span className="text-xs text-ink-muted">{localDate(n.at)}</span>
             </div>
-            <p className="mt-0.5 whitespace-pre-line text-gray-700">{n.text}</p>
+            <p className="mt-0.5 whitespace-pre-line text-ink-soft">{n.text}</p>
           </li>
         ))}
       </ul>

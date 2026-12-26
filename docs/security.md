@@ -57,7 +57,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 - `syncNow` 的檢查分不出 background 和擴充功能頁面：Chrome 159 實測，擴充功能頁面用 `tabs.sendMessage` 送給 content script 的訊息同樣沒有 `sender.tab`。一般網頁與 content script 都呼叫不到 `tabs.sendMessage`；而且 `syncNow` 只會讓 content script 再問一次，能不能略過 6 小時只看 background 自己記下的 `pendingManual`（§5.4）。所以不影響安全（v0.21）。
 - 匯出是讀取：擴充功能頁面直接讀 storage 組成檔案，不經過訊息。
 - **訊息參數的驗證**（每種訊息都有 `.strict()` 的 zod schema）：
-  - `setSettings {partial}` 只接受使用者可編輯的欄位：`checkIntervalHours`（1～24 的整數）、`dlwatcherEnabled`、`usePointPaymentMethod`、`treatUnknownDiscountedAsUsable`、`hideTitlesInNotifications`、`showBadge`、`rules`（5 個布林，也是 strict；v0.32 起只送要改的那幾條，background 合併進現有的設定）。`dlwatcherAutoPausedAt` 只由 background 與 `resumeDlwatcher` 改，`reservedCouponKeys` 只由 `setCouponReserved` 改。改 `checkIntervalHours` 時重建 alarm。
+  - `setSettings {partial}` 只接受使用者可編輯的欄位：`checkIntervalHours`（1～24 的整數）、`dlwatcherEnabled`、`usePointPaymentMethod`、`treatUnknownDiscountedAsUsable`、`hideTitlesInNotifications`、`showBadge`、`theme`（`system`、`light`、`dark` 三選一，v0.35）、`rules`（5 個布林，也是 strict；v0.32 起只送要改的那幾條，background 合併進現有的設定）。`dlwatcherAutoPausedAt` 只由 background 與 `resumeDlwatcher` 改，`reservedCouponKeys` 只由 `setCouponReserved` 改。改 `checkIntervalHours` 時重建 alarm。
   - `setTarget {id, price?}`：`id` 必須在追蹤清單裡，`price` 用 `intIn(0, 1_000_000)`。
   - `setCouponReserved {key, reserved}`：`key` 必須是目前 `coupons` 裡的 key，長度 ≤ 300。
   - `recheck {ids}`：`ids` 都必須在追蹤清單裡，否則回 `{ ok: false, reason: 'notTracked' }`；有暫停中的作品回 `'paused'`。全部都在 10 分鐘冷卻內時回 `'cooldown'`；這次排不到（商品 API 在退避、這次喚醒的時間用完）時回 `'backoff'` 或 `'queued'`，作品留在佇列稍後自動查價，冷卻還回去（沒有送出請求就不算用掉）。

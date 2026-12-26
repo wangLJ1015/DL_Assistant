@@ -62,13 +62,22 @@ export function Money({ yen, sign = '', className, stacked = false }: MoneyProps
   return (
     <span data-testid="money">
       <span className={main}>{`${sign}${formatTwd(toTwd(yen, rate))}`}</span>
-      <span className={`text-xs font-normal whitespace-nowrap text-gray-500 ${stacked ? 'block' : ''}`}>{`（${formatYen(yen)}）`}</span>
+      {stacked ? (
+        // 換行放的時候不畫括號，才會和上面的台幣對齊；文字還在，複製與螢幕閱讀器讀到的都一樣
+        <span className="block text-xs font-normal whitespace-nowrap text-ink-muted">
+          <span className="sr-only">（</span>
+          {formatYen(yen)}
+          <span className="sr-only">）</span>
+        </span>
+      ) : (
+        <span className="text-xs font-normal whitespace-nowrap text-ink-muted">{`（${formatYen(yen)}）`}</span>
+      )}
     </span>
   );
 }
 
 /** 用的是哪一次的匯率。每個有金額的頁面放一次。 */
-export function RateNote({ className = 'mt-2 text-xs text-gray-500' }: { className?: string }) {
+export function RateNote({ className = 'mt-2 text-xs text-ink-muted' }: { className?: string }) {
   const rate = useRate();
   if (!rate)
     return (
@@ -80,8 +89,8 @@ export function RateNote({ className = 'mt-2 text-xs text-gray-500' }: { classNa
   return (
     <p className={className} data-testid="rate-note">
       台幣以 1 日圓 = NT${rate.twdPerJpy.toFixed(4)} 換算（DLsite 的匯率，{localMonthDayTime(rate.at)} 查到）
-      {stale && <span className="text-amber-800">，超過 24 小時沒有更新</span>}
-      。每個金額各自四捨五入，相加可能差 1 元；實際金額依結帳時的匯率與付款方式。
+      {stale && <span className="text-warn">，超過 24 小時沒有更新</span>}
+      。每個金額各自四捨五入，相加可能和合計差幾元；實際金額依結帳時的匯率與付款方式。
     </p>
   );
 }

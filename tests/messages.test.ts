@@ -129,6 +129,12 @@ describe('message schemas', () => {
       expect(extMessageSchema.safeParse({ type: 'setSettings', partial: { rules } }).success, JSON.stringify(rules)).toBe(false);
   });
 
+  it('setSettings accepts only the three themes (v0.35)', () => {
+    const ok = (theme: unknown) => extMessageSchema.safeParse({ type: 'setSettings', partial: { theme } }).success;
+    expect(['system', 'light', 'dark'].map(ok)).toEqual([true, true, true]);
+    expect(['', 'Dark', 'dark"', null, 1].map(ok)).toEqual([false, false, false, false, false]);
+  });
+
   it('setSettings rejects extra and background-only fields', () => {
     const ok = {
       type: 'setSettings',

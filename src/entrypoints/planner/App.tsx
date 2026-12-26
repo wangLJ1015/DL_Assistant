@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { SyncStatus, useCoupons, type CouponData } from '../../components/CouponPanel';
 import { NavLink } from '../../components/NavLink';
 import { Money, RateNote } from '../../components/Money';
+import { useClock } from '../../components/useClock';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import { COUPON_EXPIRING_WITHIN_MS } from '../../lib/coupons/expiring';
@@ -19,7 +20,7 @@ import type { ExcludedReason } from '../../lib/planner/candidates';
 import { MAX_LIMITED, MAX_PLAN_WORKS, type PlanOrder, type PlanResult } from '../../lib/planner/optimize';
 import { isOnSale } from '../../lib/rules';
 import { RECHECK_COOLDOWN_MS } from '../../lib/storage';
-import { useClock, usePlan, type PlanState, type PlanView } from './usePlan';
+import { usePlan, type PlanState, type PlanView } from './usePlan';
 import { toWorkView, useLookups, usePlannerData, type PlannerData, type WorkView } from './usePlannerData';
 
 const dateTime = (iso: string) => `${localDate(iso)} ${localMonthDayTime(iso).split(' ')[1]}`;
@@ -173,6 +174,9 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
           nowMs={nowMs}
         />
       )}
+
+      {/* 放在這裡而不是試算結果裡：還沒選作品、計算中、試算失敗時，上面也有金額（F11） */}
+      {(data.snapshots.size > 0 || works.length > 0) && <RateNote />}
 
       <Options settings={settings} onChange={(partial) => void run({ type: 'setSettings', partial })} />
 
@@ -532,7 +536,6 @@ function Result({ plan, waiting, left, viewOf, coupons, settings, lastSuccessAt,
         購物車顯示的金額為準。一筆結帳只能用一張券，請照上面的分單分次結帳。用掉券之後想再試算，請先按「立即同步」，否則用掉的券可能還會被列入。結帳失敗時，券大約
         30 分鐘到 3 小時後會自動退回。
       </p>
-      <RateNote />
     </section>
   );
 }

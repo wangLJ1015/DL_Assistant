@@ -7,7 +7,7 @@ const group = (n: number): string => n.toLocaleString('en-US');
 export const formatYen = (n: number): string => `¥${group(n)}`;
 export const formatTwd = (n: number): string => `NT$${group(n)}`;
 
-/** 日圓換算成台幣，四捨五入到元。每個金額各自換算，相加可能差 1 元。 */
+/** 日圓換算成台幣，四捨五入到元。每個金額各自換算，相加可能和合計差幾元（每一筆最多差 0.5 元，會累積）。 */
 export const toTwd = (yen: number, rate: ExchangeRate): number => Math.round(yen * rate.twdPerJpy);
 
 /** 「NT$282（¥1,386）」；還不知道匯率時只寫日圓。 */

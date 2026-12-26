@@ -94,17 +94,19 @@ export function parseProductInfoResponse(text: string, requestedIds: readonly st
 
 /**
  * F11：由商品 API 的 currency_price 推算匯率（TWD ÷ JPY）。同一次回應裡每件作品的匯率相同（實測）；
- * 取日圓金額最大的一件，就算 DLsite 以後改成四捨五入的值，誤差也最小。沒有可用的資料時回傳 undefined，沿用上一次的。
+ * 取日圓金額最大的一件，就算 DLsite 以後改成四捨五入的值，誤差也最小。比值不合理的那件跳過，看其他件；
+ * 都不能用時回傳 undefined，沿用上一次的。
  */
 export function exchangeRateFrom(infos: Iterable<ProductInfo>, at: string): ExchangeRate | undefined {
-  let best: { JPY: number; TWD: number } | undefined;
+  let best: { jpy: number; rate: ExchangeRate } | undefined;
   for (const { entry } of infos) {
     const c = entry.currency_price;
-    if (c && c.JPY > (best?.JPY ?? 0)) best = c;
+    if (!c || c.JPY <= (best?.jpy ?? 0)) continue;
+    // 取到小數 8 位：由不同價格相除，最後一位會不同，數值一變走勢圖就要重建
+    const r = exchangeRateSchema.safeParse({ twdPerJpy: Number((c.TWD / c.JPY).toFixed(8)), at });
+    if (r.success) best = { jpy: c.JPY, rate: r.data };
   }
-  if (!best) return undefined;
-  const r = exchangeRateSchema.safeParse({ twdPerJpy: best.TWD / best.JPY, at });
-  return r.success ? r.data : undefined;
+  return best?.rate;
 }
 
 /**

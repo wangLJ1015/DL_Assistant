@@ -1,1 +1,7 @@
 @import 'tailwindcss';
+@import '../../components/theme.css';
+
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+}

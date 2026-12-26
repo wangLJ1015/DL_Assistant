@@ -26,9 +26,9 @@ export function WorkImage({ url, className }: { url: string; className?: string 
 function Placeholder({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 4 3" role="img" aria-label="沒有圖片" className={className} data-testid="work-image-placeholder">
-      <rect width="4" height="3" fill="#e5e7eb" />
-      <path d="M1 2.2 1.7 1.4 2.3 2 2.7 1.6 3.2 2.2Z" fill="#9ca3af" />
-      <circle cx="2.8" cy="0.9" r="0.25" fill="#9ca3af" />
+      <rect width="4" height="3" className="fill-placeholder" />
+      <path d="M1 2.2 1.7 1.4 2.3 2 2.7 1.6 3.2 2.2Z" className="fill-placeholder-ink" />
+      <circle cx="2.8" cy="0.9" r="0.25" className="fill-placeholder-ink" />
     </svg>
   );
 }

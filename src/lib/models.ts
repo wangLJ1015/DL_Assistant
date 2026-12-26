@@ -17,6 +17,10 @@ export const rulesSchema = z
   })
   .strict();
 
+/** 儀表板的外觀（F7，v0.35）。 */
+export const themeSchema = z.enum(['system', 'light', 'dark']);
+export type Theme = z.infer<typeof themeSchema>;
+
 export const settingsSchema = z
   .object({
     checkIntervalHours: z.number().int().min(1).max(24),
@@ -28,6 +32,8 @@ export const settingsSchema = z
     showBadge: z.boolean(),
     rules: rulesSchema,
     reservedCouponKeys: z.array(z.string().max(300)).max(1000),
+    // 看不懂的值只換回預設的外觀，不能讓整份設定跟著變回預設值
+    theme: themeSchema.catch('system'),
   })
   .strict();
 export type Settings = z.infer<typeof settingsSchema>;
@@ -42,6 +48,7 @@ export function defaultSettings(): Settings {
     showBadge: true,
     rules: { sale: true, target: true, lowest: true, ending: true, couponExpiring: true },
     reservedCouponKeys: [],
+    theme: 'system',
   };
 }
 
