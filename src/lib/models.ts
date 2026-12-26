@@ -17,6 +17,10 @@ export const rulesSchema = z
   })
   .strict();
 
+/** 儀表板的外觀（F7，v0.35）。 */
+export const themeSchema = z.enum(['system', 'light', 'dark']);
+export type Theme = z.infer<typeof themeSchema>;
+
 export const settingsSchema = z
   .object({
     checkIntervalHours: z.number().int().min(1).max(24),
@@ -28,6 +32,8 @@ export const settingsSchema = z
     showBadge: z.boolean(),
     rules: rulesSchema,
     reservedCouponKeys: z.array(z.string().max(300)).max(1000),
+    // 看不懂的值只換回預設的外觀，不能讓整份設定跟著變回預設值
+    theme: themeSchema.catch('system'),
   })
   .strict();
 export type Settings = z.infer<typeof settingsSchema>;
@@ -42,6 +48,7 @@ export function defaultSettings(): Settings {
     showBadge: true,
     rules: { sale: true, target: true, lowest: true, ending: true, couponExpiring: true },
     reservedCouponKeys: [],
+    theme: 'system',
   };
 }
 
@@ -95,12 +102,16 @@ export const priceSnapshotSchema = z
     couponFacts: couponFactsSchema,
     /** 組合折扣活動（bulkbuy_key）：試算不計入，只提示。 */
     bulkbuyKey: z.string().min(1).max(100).optional(),
-    /** 台幣參考價（locale_price.zh_TW），對應同一次查到的 price（F11）。 */
+    /** v0.34 起不再寫入（台幣改用 exchangeRate 換算）；以前存的快照還有，拿掉欄位會讓整筆驗證失敗。 */
     priceTwd: price.optional(),
     checkedAt: isoSchema,
   })
   .strict();
 export type PriceSnapshot = z.infer<typeof priceSnapshotSchema>;
+
+/** 1 日圓等於多少台幣（F11），由商品 API 的 currency_price 推算。範圍外的一定是資料有問題，不採用。 */
+export const exchangeRateSchema = z.object({ twdPerJpy: z.number().min(0.05).max(1), at: isoSchema }).strict();
+export type ExchangeRate = z.infer<typeof exchangeRateSchema>;
 
 // ---- 持有的優惠券（§5.3、§5.4）----
 

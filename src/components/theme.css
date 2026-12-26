@@ -1,0 +1,67 @@
+/*
+ * 擴充功能頁面共用的顏色（§2 F7「外觀」）。元件用語意名稱（bg-surface、text-ink-muted），不直接寫 gray-500，深色模式才換得掉。
+ * 只有 <html> 有 data-theme 的頁面會變深色（目前是儀表板）；其他頁面共用元件，一律是淺色。
+ * 對比由 tests/theme.test.ts 檢查，顏色請寫成 #rrggbb。
+ */
+@custom-variant dark {
+  &:where([data-theme='dark'], [data-theme='dark'] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where([data-theme='system'], [data-theme='system'] *) {
+      @slot;
+    }
+  }
+}
+
+/* static：走勢圖用 getComputedStyle 讀 chart-*，沒有對應的 class 也要輸出 */
+@theme static {
+  --color-page: #f4f5f7;
+  --color-surface: #ffffff;
+  --color-raised: #f7f8fa;
+  --color-line: #e5e7eb;
+  --color-line-strong: #d1d5dc;
+  --color-ink: #101828;
+  --color-ink-soft: #364153;
+  --color-ink-muted: #5c6573;
+  --color-accent: #1447e6;
+  --color-accent-solid: #155dfc;
+  --color-accent-soft: #eaf1ff;
+  --color-sale: #c10007;
+  --color-sale-soft: #fdecec;
+  --color-warn: #7b3306;
+  --color-warn-soft: #fef3c6;
+  --color-good: #006045;
+  --color-good-soft: #d5f7e6;
+  --color-placeholder: #e5e7eb;
+  --color-placeholder-ink: #9ca3af;
+  --color-chart-dlwatcher: #7c3aed;
+  --color-chart-own: #0d9488;
+}
+
+:root {
+  @variant dark {
+    color-scheme: dark;
+    --color-page: #0f1216;
+    --color-surface: #181b21;
+    --color-raised: #20242c;
+    --color-line: #2c313b;
+    --color-line-strong: #444c5a;
+    --color-ink: #eceef1;
+    --color-ink-soft: #c5cad3;
+    --color-ink-muted: #9aa2b1;
+    --color-accent: #8ab4ff;
+    --color-accent-solid: #2563eb;
+    --color-accent-soft: #1b2740;
+    --color-sale: #ff9191;
+    --color-sale-soft: #3a1c1f;
+    --color-warn: #f5c978;
+    --color-warn-soft: #35290f;
+    --color-good: #7ddba8;
+    --color-good-soft: #12301f;
+    --color-placeholder: #2c313b;
+    --color-placeholder-ink: #5b6474;
+    --color-chart-dlwatcher: #9887ef;
+    --color-chart-own: #00a888;
+  }
+}

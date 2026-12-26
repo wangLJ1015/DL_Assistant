@@ -4,7 +4,7 @@ import { CouponPanel } from '../../components/CouponPanel';
 import { NavLink } from '../../components/NavLink';
 import { LookupPanel, useIsTracked } from '../../components/LookupPanel';
 import { BadgeToggle, DlwatcherPausedNotice, DlwatcherToggle } from '../../components/SettingToggle';
-import { TwdPrice } from '../../components/TwdPrice';
+import { Money, RateNote } from '../../components/Money';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import { isWorkId, workIdFromUrl } from '../../lib/ids';
@@ -116,8 +116,6 @@ function useStorageLockFailed(): boolean {
   return failed;
 }
 
-const yen = (n: number) => `¥${n.toLocaleString('ja-JP')}`;
-
 /** 史低：DLWatcher 與自己的紀錄兩個數字並列（§3.6）。 */
 function LowestCell({ id, data }: { id: string; data: Data }) {
   const s = summarizeLowest(data.histories.get(id), data.logs.get(id) ?? [], data.settings);
@@ -126,7 +124,7 @@ function LowestCell({ id, data }: { id: string; data: Data }) {
     <div className="mt-0.5 space-y-0.5 text-xs text-gray-600" data-testid="lowest">
       {s.dlwatcher && (
         <div data-testid="lowest-dlwatcher">
-          史低 <span className="font-bold text-gray-900">{yen(s.dlwatcher.price)}</span>（{localDate(s.dlwatcher.start)}〜
+          史低 <Money yen={s.dlwatcher.price} className="font-bold text-gray-900" />（{localDate(s.dlwatcher.start)}〜
           {localDate(s.dlwatcher.end)}）<span className="text-gray-400">DLWatcher</span>
           {/* §3.6：保留下來的資料要看得出是什麼時候取得的，一律標示 */}
           <span className="ml-1 text-gray-400" data-testid="lowest-fetched">
@@ -137,7 +135,7 @@ function LowestCell({ id, data }: { id: string; data: Data }) {
       )}
       {s.own && (
         <div data-testid="lowest-own">
-          {s.dlwatcher ? '自己的紀錄' : '史低'} <span className="font-bold text-gray-900">{yen(s.own.price)}</span>
+          {s.dlwatcher ? '自己的紀錄' : '史低'} <Money yen={s.own.price} className="font-bold text-gray-900" />
           （自 {localDate(s.own.since)} 開始追蹤以來的最低價）
         </div>
       )}
@@ -171,7 +169,7 @@ function Deals({ data }: { data: Data }) {
                 {item.title || item.id}
               </WorkLink>
               <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-gray-600">
-                <span className="text-sm font-bold text-red-600">{yen(s.price)}</span>
+                <Money yen={s.price} className="text-sm font-bold text-red-600" />
                 {isOnSale(s, nowMs) && <span>{s.discountRate}% OFF</span>}
                 {tags.map((t) => (
                   <span key={t} className="rounded bg-red-50 px-1 text-red-700">
@@ -305,20 +303,23 @@ function PriceCell({ item, snap, checking, error, onRecheck }: PriceCellProps) {
   if (!snap.available)
     return (
       <span className="text-gray-500">
-        目前查不到（上次 {yen(snap.price)}）{removeHint}
+        目前查不到，上次是 <Money yen={snap.price} />
+        {removeHint}
       </span>
     );
   // §6：「打折中」一律用 isOnSale。
   const onSale = isOnSale(snap, Date.now());
   return (
     <span>
-      <span className={onSale ? 'font-bold text-red-600' : 'font-bold'}>{yen(snap.price)}</span>
+      <Money yen={snap.price} className={onSale ? 'font-bold text-red-600' : 'font-bold'} />
       {onSale && (
         <span className="ml-1 text-xs text-gray-500">
-          <s>{yen(snap.officialPrice)}</s> {snap.discountRate}% OFF
+          <s>
+            <Money yen={snap.officialPrice} />
+          </s>{' '}
+          {snap.discountRate}% OFF
         </span>
       )}
-      <TwdPrice snapshot={snap} className="ml-1 text-xs text-gray-500" />
     </span>
   );
 }
@@ -482,6 +483,7 @@ export function App() {
         ))}
       </ul>
       {data && data.items.length === 0 && <p className="mt-3 text-gray-500">還沒有追蹤任何作品。</p>}
+      {data && (data.items.length > 0 || activeWorkId !== undefined) && <RateNote />}
       <CouponPanel />
       {data && <QuickSettings settings={data.settings} onError={(r) => setError(reasonText(r) ?? null)} />}
     </main>

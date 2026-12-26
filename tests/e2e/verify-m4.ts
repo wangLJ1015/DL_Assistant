@@ -212,6 +212,11 @@ async function notificationsPart() {
       r1.length === 1 && sys1.includes(r1[0]!.notificationId) && r1[0]!.rules.join() === 'sale,lowest',
       `system=${sys1.length} recent=${JSON.stringify(r1.map((r) => [r.rules, r.text]))}`,
     );
+    record(
+      '通知的金額以台幣為主、附日圓，用同一次查價的匯率（F11）',
+      r1[0]?.text.includes('NT$205（¥990，原價 ¥1,980，50% OFF）') === true,
+      JSON.stringify(r1[0]?.text),
+    );
     await runCheck('same sale');
     record('同一段優惠再查價不重發', (await recent()).length === 1 && (await systemNotifications()).length === 1);
     prices.set(A, { price: OFFICIAL });

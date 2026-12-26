@@ -2,7 +2,7 @@
 // 查詢由 background 執行，結果只放在 session 快取，不加入追蹤（§3.5）；要按「加入追蹤」才會加入。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
-import { HISTORY_NOTE_TEXT, lookupErrorText, period, yen } from '../content/badge-text';
+import { HISTORY_NOTE_TEXT, lookupErrorText, period } from '../content/badge-text';
 import { SPARK_HEIGHT, SPARK_WIDTH, sparkPath } from '../content/spark';
 import { localDate, localMonthDayTime } from '../lib/dates';
 import { readPriceLog } from '../lib/db';
@@ -12,7 +12,7 @@ import type { LookupReply } from '../lib/messages';
 import type { PriceLogEntry } from '../lib/models';
 import { isOnSale } from '../lib/rules';
 import { readItems, STORAGE_KEYS } from '../lib/storage';
-import { TwdPrice } from './TwdPrice';
+import { Money } from './Money';
 import { WorkImage } from './WorkImage';
 import { WorkLink } from './WorkLink';
 
@@ -101,16 +101,20 @@ function LookupResult({ id, r, log }: { id: string; r: LookupOk; log: PriceLogEn
           <div className="mt-1" data-testid="lookup-price">
             {s.available ? (
               <>
-                <span className={onSale ? 'font-bold text-red-600' : 'font-bold'}>{yen(s.price)}</span>
+                <Money yen={s.price} className={onSale ? 'font-bold text-red-600' : 'font-bold'} />
                 {onSale && (
                   <span className="ml-1 text-xs text-gray-500">
-                    <s>{yen(s.officialPrice)}</s> {s.discountRate}% OFF
+                    <s>
+                      <Money yen={s.officialPrice} />
+                    </s>{' '}
+                    {s.discountRate}% OFF
                   </span>
                 )}
-                <TwdPrice snapshot={s} className="ml-1 text-xs text-gray-500" />
               </>
             ) : (
-              <span className="text-gray-500">目前查不到（上次 {yen(s.price)}）</span>
+              <span className="text-gray-500">
+                目前查不到，上次是 <Money yen={s.price} />
+              </span>
             )}
             <span className="ml-1 text-xs text-gray-400">{localMonthDayTime(r.fetchedAt)} 查詢</span>
           </div>
@@ -120,7 +124,7 @@ function LookupResult({ id, r, log }: { id: string; r: LookupOk; log: PriceLogEn
       <div className="mt-2 space-y-0.5 text-xs text-gray-600" data-testid="lookup-lowest">
         {h?.lowest ? (
           <div>
-            史低 <span className="text-sm font-bold text-gray-900">{yen(h.lowest.price)}</span>（{period(h.lowest)}）
+            史低 <Money yen={h.lowest.price} className="text-sm font-bold text-gray-900" />（{period(h.lowest)}）
             {h.divergent && <span className="text-amber-700">DLWatcher 資料與自己的紀錄差異很大</span>}
           </div>
         ) : (
@@ -128,7 +132,8 @@ function LookupResult({ id, r, log }: { id: string; r: LookupOk; log: PriceLogEn
         )}
         {own && (
           <div>
-            自己的紀錄 <span className="font-bold text-gray-900">{yen(own.price)}</span>（自 {localDate(own.since)} 開始追蹤以來的最低價）
+            自己的紀錄 <Money yen={own.price} className="font-bold text-gray-900" />
+            （自 {localDate(own.since)} 開始追蹤以來的最低價）
           </div>
         )}
       </div>
@@ -139,7 +144,7 @@ function LookupResult({ id, r, log }: { id: string; r: LookupOk; log: PriceLogEn
           <ul data-testid="lookup-sales">
             {h.sales.map((x) => (
               <li key={`${x.start}|${x.price}`}>
-                {yen(x.price)}（{x.rate}% OFF）{period(x)}
+                <Money yen={x.price} />（{x.rate}% OFF）{period(x)}
               </li>
             ))}
           </ul>

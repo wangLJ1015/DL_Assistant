@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { isWorkId } from './ids';
 import { intIn, MAX_COUPONS } from './schema';
-import { historyRecordSchema, isoSchema, priceSnapshotSchema, rulesSchema } from './models';
+import { historyRecordSchema, isoSchema, priceSnapshotSchema, rulesSchema, themeSchema } from './models';
 
 const workId = z.string().refine(isWorkId, { message: 'invalid work id' });
 
@@ -50,6 +50,7 @@ export const settingsPartialSchema = z
     treatUnknownDiscountedAsUsable: z.boolean(),
     hideTitlesInNotifications: z.boolean(),
     showBadge: z.boolean(),
+    theme: themeSchema,
     /** 只送要改的規則，background 合併（v0.32）：兩個頁面同時改不同的規則才不會互相蓋掉。 */
     rules: rulesSchema.partial(),
   })

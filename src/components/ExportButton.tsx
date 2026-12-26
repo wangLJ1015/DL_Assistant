@@ -4,6 +4,7 @@ import { localMonthDayTime, nowIso } from '../lib/dates';
 import { readPriceLogsForExport } from '../lib/db';
 import { buildExport, exportFileName, summarizeExport, type ExportSummary } from '../lib/export';
 import { readItemsForExport, STORAGE_KEYS } from '../lib/storage';
+import { BUTTON, BUTTON_PRIMARY } from './ui';
 
 interface Ready extends ExportSummary {
   /** URL.createObjectURL() 產生的 blob: 網址。 */
@@ -87,7 +88,7 @@ export function ExportButton() {
       <button
         ref={button}
         type="button"
-        className="rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100 aria-disabled:opacity-50"
+        className={BUTTON}
         aria-disabled={state === 'loading'}
         aria-expanded={open}
         data-testid="export"
@@ -98,20 +99,20 @@ export function ExportButton() {
       {state !== null && state !== 'loading' && (
         <div
           role="status"
-          className="absolute right-0 z-10 mt-1 w-80 max-w-[calc(100vw-2rem)] rounded border border-gray-300 bg-white p-3 text-sm shadow-lg"
+          className="absolute right-0 z-10 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-line-strong bg-surface p-4 text-sm shadow-lg"
           data-testid="export-panel"
         >
           {state === 'failed' ? (
-            <p className="text-red-600">讀不到追蹤清單或查價紀錄，沒有匯出。請重新整理這個頁面再試。</p>
+            <p className="text-sale">讀不到追蹤清單或查價紀錄，沒有匯出。請重新整理這個頁面再試。</p>
           ) : (
             <>
-              <p className="rounded bg-amber-100 px-2 py-1 text-amber-900">這份檔案包含你的追蹤清單（可能含 R18 作品），請小心保管。</p>
-              <p className="mt-2 text-gray-700">
+              <p className="rounded-lg bg-warn-soft px-3 py-2 text-warn">這份檔案包含你的追蹤清單（可能含 R18 作品），請小心保管。</p>
+              <p className="mt-2 text-ink-soft">
                 {state.items} 件追蹤作品、{state.entries} 筆查價紀錄
                 {state.untracked > 0 && `（含 ${state.untracked} 件已經移除的作品）`}。不包含優惠券、設定和通知。
               </p>
               {(state.unreadableItems > 0 || state.unreadableEntries > 0) && (
-                <p className="mt-2 text-red-600" data-testid="export-incomplete">
+                <p className="mt-2 text-sale" data-testid="export-incomplete">
                   這份檔案不完整：
                   {[
                     ...(state.unreadableItems > 0 ? [`${state.unreadableItems} 件追蹤作品`] : []),
@@ -120,23 +121,18 @@ export function ExportButton() {
                   的資料損壞，讀不出來，沒有包含在內。
                 </p>
               )}
-              <p className="mt-2 text-xs text-gray-500">{localMonthDayTime(state.at)} 產生</p>
+              <p className="mt-2 text-xs text-ink-muted">{localMonthDayTime(state.at)} 產生</p>
               {changed && (
-                <p className="text-xs text-amber-800" data-testid="export-changed">
+                <p className="text-xs text-warn" data-testid="export-changed">
                   之後資料有更新，要最新的內容請再按一次「匯出」。
                 </p>
               )}
-              <a
-                href={state.url}
-                download={state.name}
-                className="mt-2 inline-block rounded bg-blue-600 px-3 py-1 text-white"
-                data-testid="export-download"
-              >
+              <a href={state.url} download={state.name} className={`mt-3 ${BUTTON_PRIMARY}`} data-testid="export-download">
                 下載 JSON 檔
               </a>
             </>
           )}
-          <button type="button" className="mt-2 ml-2 text-xs text-gray-500 hover:underline" onClick={close}>
+          <button type="button" className="mt-3 ml-3 text-xs text-ink-muted hover:underline" onClick={close}>
             關閉
           </button>
         </div>

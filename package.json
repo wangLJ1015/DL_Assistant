@@ -26,6 +26,7 @@
     "verify:m8": "node tests/e2e/verify-m8.ts",
     "verify:m9": "node tests/e2e/verify-m9.ts",
     "verify:m10": "node tests/e2e/verify-m10.ts",
+    "verify:m11": "node tests/e2e/verify-m11.ts",
     "check:all": "prettier --check . && eslint . && tsc --noEmit && vitest run && wxt build && node scripts/check-manifest.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

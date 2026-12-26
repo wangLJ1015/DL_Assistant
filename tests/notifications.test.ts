@@ -23,6 +23,7 @@ const queue = await import('../src/lib/queue');
 const { __setTimingForTest, whenIdle } = queue;
 const {
   isRuleStateKey,
+  readExchangeRate,
   readItems,
   readNotified,
   readRecentNotifications,
@@ -32,7 +33,7 @@ const {
   writeStore,
   STORAGE_KEYS,
 } = await import('../src/lib/storage');
-const { buildWorkNotice, formatYen, handleNotificationClick, sanitizeForNotification } = await import('../src/lib/notify');
+const { buildWorkNotice, handleNotificationClick, sanitizeForNotification } = await import('../src/lib/notify');
 const { ruleStateKey } = await import('../src/lib/rules');
 
 const ids = (n: number, from = 1) => Array.from({ length: n }, (_, i) => `RJ${String(from + i).padStart(8, '0')}`);
@@ -59,6 +60,8 @@ interface Price {
 }
 /** 每件作品這次的價格；不在這裡的作品回應裡沒有（查不到）。 */
 let prices = new Map<string, Price>();
+/** 商品 API 回應裡的匯率（currency_price）；undefined 時回應裡沒有，金額只寫日圓。 */
+let apiRate: number | undefined;
 const setAll = (list: string[], p: Price) => {
   for (const id of list) prices.set(id, p);
 };
@@ -85,6 +88,7 @@ function productFor(reqIds: readonly string[]): string {
       work_type: 'SOU',
       custom_genres: [],
       is_noreduction: false,
+      ...(apiRate === undefined ? {} : { currency_price: { JPY: p.price, TWD: p.price * apiRate, USD: 1 } }),
     };
   }
   return Object.keys(out).length === 0 ? '[]' : JSON.stringify(out);
@@ -114,6 +118,7 @@ beforeEach(() => {
   fakeBrowser.reset();
   __setTimingForTest({ productIntervalMs: 0, dlwatcherIntervalMs: 0 });
   prices = new Map();
+  apiRate = undefined;
   flags.failPriceLog = false;
   apiGet.mockReset();
   apiGet.mockImplementation(async (key: string, p: { ids?: string[] }) =>
@@ -302,6 +307,38 @@ describe('§6.2 content and click', () => {
     const opts = created()[(await readRecentNotifications())[0]!.notificationId]!;
     expect(opts.title).toBe('DL_Assistant：特價、史低');
     expect(opts.message).toBe('作品名 第2巻\n¥1,000（原價 ¥2,000，50% OFF）\n比史低再低 ¥500\n截止 12/31 22:59');
+  });
+
+  it('F11: TWD first with the rate of the same check, written together with the prices', async () => {
+    const [id] = ids(1);
+    await seed([id!]);
+    apiRate = 0.25;
+    setAll([id!], { price: 2000 });
+    await check([id!]);
+    expect((await readExchangeRate())?.twdPerJpy).toBeCloseTo(0.25, 10);
+    apiRate = 0.2;
+    setAll([id!], { price: 990, campaign: 'c1' });
+    const spy = vi.spyOn(fakeBrowser.storage.local, 'set');
+    await check([id!]);
+    expect(createdList()[0]![1].message).toBe(`作品 ${id}\nNT$198（¥990，原價 ¥2,000，51% OFF）\n比史低再低 NT$202（¥1,010）`);
+    const withRate = spy.mock.calls.filter(([v]) => STORAGE_KEYS.exchangeRate in (v as object));
+    expect(withRate).toHaveLength(1);
+    expect(Object.keys(withRate[0]![0] as object)).toEqual(expect.arrayContaining(['snapshots', 'recentNotifications', 'exchangeRate']));
+    expect((await readExchangeRate())?.at).toBe((await readSnapshots()).get(id!)?.checkedAt);
+  });
+
+  it('F11: a response without currency data keeps using the last known rate', async () => {
+    const [id] = ids(1);
+    await seed([id!]);
+    apiRate = 0.2;
+    setAll([id!], { price: 2000 });
+    await check([id!]);
+    const known = await readExchangeRate();
+    apiRate = undefined;
+    setAll([id!], { price: 1000, campaign: 'c1' });
+    await check([id!]);
+    expect(createdList()[0]![1].message).toContain('NT$200（¥1,000，原價 ¥2,000，50% OFF）');
+    expect(await readExchangeRate()).toEqual(known);
   });
 
   it('hideTitlesInNotifications: only "1 個追蹤作品正在特價"', async () => {
@@ -647,12 +684,6 @@ describe('§6.2 text helpers', () => {
     expect(out).toBe('😀'.repeat(60));
   });
 
-  it('formats yen with thousands separators', () => {
-    expect(formatYen(0)).toBe('¥0');
-    expect(formatYen(1980)).toBe('¥1,980');
-    expect(formatYen(1234567)).toBe('¥1,234,567');
-  });
-
   it('summarizes merged notifications and lists at most 3 works', () => {
     const snap = (id: string) => ({
       id,
@@ -678,6 +709,14 @@ describe('§6.2 text helpers', () => {
     );
     expect(n.title).toBe('DL_Assistant：特價、史低');
     expect(n.message).toBe('5 個追蹤作品正在特價\n・作品0 ¥1,000\n・作品1 ¥1,000\n・作品2 ¥1,000\n…還有 2 件');
+    const twd = buildWorkNotice(
+      works.map((w) => ({ ...w, rules: [...w.rules] })),
+      false,
+      { twdPerJpy: 0.2037, at: '2026-12-26T00:00:00.000Z' },
+    );
+    expect(twd.message).toBe(
+      '5 個追蹤作品正在特價\n・作品0 NT$204（¥1,000）\n・作品1 NT$204（¥1,000）\n・作品2 NT$204（¥1,000）\n…還有 2 件',
+    );
     const mixed = buildWorkNotice(
       [
         { ...works[0]!, rules: ['ending'] },

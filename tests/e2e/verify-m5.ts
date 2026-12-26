@@ -181,6 +181,8 @@ async function main() {
 
     // ---- 1. 儀表板表格、等待建議、最近的通知 ----
     const dash = await openTab(`${EXT}/dashboard.html`);
+    // 儀表板預設跟隨系統的深淺色（v0.35）：固定成淺色，下面才能數線條的顏色
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] }, dash);
     await poll(async () => ((await rowCount(dash)) === 3 ? true : undefined), 15_000, 'dashboard rows');
     const waits = (await evaluate(cdp, dash, `document.querySelectorAll('[data-testid="wait-suggest"]').length`)) as number;
     record('儀表板表格列出所有追蹤作品（§2 F7）', (await rowCount(dash)) === 3, `rows=${await rowCount(dash)}`);

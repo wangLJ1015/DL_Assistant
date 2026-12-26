@@ -1,6 +1,13 @@
 // 一次查價請求與寫入（background 專用）。排程、請求間隔與退避在 queue.ts（§4.1）。
 import { apiGet } from './api/endpoints';
-import { applyProductInfo, parseProductInfoResponse, toSnapshot, unavailableSnapshot, type ProductInfo } from './api/dlsite';
+import {
+  applyProductInfo,
+  exchangeRateFrom,
+  parseProductInfoResponse,
+  toSnapshot,
+  unavailableSnapshot,
+  type ProductInfo,
+} from './api/dlsite';
 import {
   checkDlwatcherSanity,
   isDivergent,
@@ -17,6 +24,7 @@ import { buildWorkNotice, newNotificationId, showNotification, toRecent, type No
 import { observationFromSnapshot, priceLogGapMs, type PriceObservation } from './price-log';
 import { evaluateWork } from './rules';
 import {
+  readExchangeRate,
   readItems,
   readNotified,
   readRecentNotifications,
@@ -137,14 +145,17 @@ async function writeProductResults(
 ): Promise<Map<string, IdOutcome>> {
   const checkedAt = nowIso();
   const { outcomes, notice } = await writeQueue(async () => {
-    const [items, snapshots, settings, ruleState, notified, recent] = await Promise.all([
+    const [items, snapshots, settings, ruleState, notified, recent, storedRate] = await Promise.all([
       readItems(),
       readSnapshots(),
       readSettings(),
       readRuleState(),
       readNotified(),
       readRecentNotifications(),
+      readExchangeRate(),
     ]);
+    // F11：匯率和價格來自同一次回應；這批沒有可用的就沿用上一次的
+    const newRate = exchangeRateFrom(found.values(), checkedAt);
     const outcomes = new Map<string, IdOutcome>();
     const observations: PriceObservation[] = [];
     const noticeWorks: NoticeWork[] = [];
@@ -204,9 +215,10 @@ async function writeProductResults(
     }
     // §6.1 第 9 步、§4.2：整批一次寫入 storage、priceLog 一個 transaction，然後才送通知。
     let notice: { id: string; content: NoticeContent } | undefined;
-    const patch: StorePatch = { items, snapshots, ruleState };
+    const patch: StorePatch = { items, snapshots, ruleState, ...(newRate ? { exchangeRate: newRate } : {}) };
     if (noticeWorks.length > 0) {
-      notice = { id: newNotificationId(), content: buildWorkNotice(noticeWorks, settings.hideTitlesInNotifications) };
+      const content = buildWorkNotice(noticeWorks, settings.hideTitlesInNotifications, newRate ?? storedRate);
+      notice = { id: newNotificationId(), content };
       patch.notified = notified;
       patch.recentNotifications = [
         toRecent(

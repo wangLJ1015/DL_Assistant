@@ -29,6 +29,9 @@ describe('Settings', () => {
   it('drops unknown fields and falls back on invalid values', () => {
     expect(parseSettings({ checkIntervalHours: 3, evil: true })).toEqual({ ...defaultSettings(), checkIntervalHours: 3 });
     expect(parseSettings({ checkIntervalHours: 0 })).toEqual(defaultSettings());
+    // 外觀看不懂時只有外觀變回預設（v0.35）
+    expect(parseSettings({ checkIntervalHours: 3, theme: 'neon' })).toEqual({ ...defaultSettings(), checkIntervalHours: 3 });
+    expect(parseSettings({ theme: 'dark' }).theme).toBe('dark');
   });
 
   it('defaults match §5.3', () => {
@@ -41,6 +44,7 @@ describe('Settings', () => {
       showBadge: true,
       rules: { sale: true, target: true, lowest: true, ending: true, couponExpiring: true },
       reservedCouponKeys: [],
+      theme: 'system',
     });
   });
 });

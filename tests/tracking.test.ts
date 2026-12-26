@@ -189,6 +189,8 @@ describe('untrack / settings', () => {
     expect(s.rules).toEqual({ sale: false, target: true, lowest: true, ending: false, couponExpiring: true });
     expect(s.checkIntervalHours).toBe(2);
     expect((await readSettings()).dlwatcherEnabled).toBe(true);
+    await updateSettings({ theme: 'dark' });
+    expect(await readSettings()).toEqual({ ...s, theme: 'dark' });
   });
 });
 

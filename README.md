@@ -17,8 +17,9 @@ pnpm verify:m5       # M5：儀表板的實機驗證（先 pnpm build；不發�
 pnpm verify:m6       # M6：作品頁徽章與臨時查詢的實機驗證（先 pnpm build；約 1 分鐘，不發出對外請求）
 pnpm verify:m7       # M7：優惠券同步的實機驗證（先 pnpm build；不發出對外請求）
 pnpm verify:m8       # M8：購買試算的實機驗證（先 pnpm build；約 1 分鐘，不發出對外請求）
-pnpm verify:m9       # M9：匯出、台幣參考價、popup 摘要的實機驗證（先 pnpm build；不發出對外請求）
+pnpm verify:m9       # M9：匯出、台幣顯示、popup 摘要的實機驗證（先 pnpm build；不發出對外請求）
 pnpm verify:m10      # M10：設定頁的實機驗證（先 pnpm build；約 40 秒，不發出對外請求）
+pnpm verify:m11      # M11：儀表板的外觀與深淺色模式的實機驗證（先 pnpm build；不發出對外請求）
 pnpm dev             # 開發伺服器；到 chrome://extensions 載入 .output/chrome-mv3-dev
 ```
 

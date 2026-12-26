@@ -3,7 +3,7 @@
 // 使用者按「加入追蹤」時才用 adoptLookup() 轉存成正式資料。
 import { browser } from 'wxt/browser';
 import { z } from 'zod';
-import { toSnapshot } from './api/dlsite';
+import { exchangeRateFrom, toSnapshot } from './api/dlsite';
 import { appendPriceObservations, readHistory, readPriceLog, writeHistory } from './db';
 import { isoToMs, nowIso } from './dates';
 import { isDlwatcherActive } from './history';
@@ -128,6 +128,10 @@ async function runLookup(id: string, fresh: boolean): Promise<LookupReply> {
     const fetchedAt = nowIso();
     const snapshot = toSnapshot(r.info, undefined, fetchedAt);
     if (!snapshot) return notFound(id, cached); // 已停止販售（§5.3：is_sold_out 視同查不到）
+    // F11：匯率不是作品資料，照樣更新（沒有追蹤任何作品時也要能換算）；寫不進去不影響查詢
+    const exchangeRate = exchangeRateFrom([r.info], fetchedAt);
+    if (exchangeRate)
+      await writeQueue(() => writeStore({ exchangeRate })).catch((e: unknown) => console.warn('[DL_Assistant] 匯率無法寫入', e));
     entry = {
       id,
       work: { title: r.info.title, imageUrl: r.info.imageUrl, site: r.info.siteId },

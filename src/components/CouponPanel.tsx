@@ -81,12 +81,12 @@ export function SyncStatus({ coupons, sync }: CouponData) {
   return (
     <div className="text-xs">
       <div className="flex items-start justify-between gap-2">
-        <p role="status" className={view.tone === 'warn' ? 'text-amber-800' : 'text-gray-600'} data-testid="coupon-status">
+        <p role="status" className={view.tone === 'warn' ? 'text-warn' : 'text-ink-muted'} data-testid="coupon-status">
           {waiting ? '同步中…' : view.text}
         </p>
         <button
           type="button"
-          className="shrink-0 rounded border border-gray-300 px-2 py-0.5 text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+          className="shrink-0 rounded-md border border-line-strong bg-surface px-2 py-0.5 text-ink-soft hover:bg-raised disabled:opacity-50"
           disabled={busy || waiting}
           data-testid="coupon-sync-now"
           onClick={() => void syncNow()}
@@ -97,7 +97,7 @@ export function SyncStatus({ coupons, sync }: CouponData) {
       {view.canClear && !waiting && (
         <button
           type="button"
-          className="mt-1 text-blue-700 underline disabled:opacity-50"
+          className="mt-1 text-accent underline disabled:opacity-50"
           disabled={busy}
           data-testid="coupon-clear"
           onClick={() => void clear()}
@@ -106,7 +106,7 @@ export function SyncStatus({ coupons, sync }: CouponData) {
         </button>
       )}
       {error && (
-        <p role="alert" className="mt-1 text-red-600" data-testid="coupon-error">
+        <p role="alert" className="mt-1 text-sale" data-testid="coupon-error">
           {error}
         </p>
       )}
@@ -119,21 +119,21 @@ const PERIOD_LABEL = { expired: '已過期', upcoming: '尚未開始' } as const
 function CouponRow({ c, now }: { c: Coupon; now: string }) {
   const period = couponPeriod(c, now);
   return (
-    <li className={`p-2 ${period === 'expired' ? 'text-gray-400' : ''}`} data-testid="coupon">
+    <li className={`px-4 py-3 ${period === 'expired' ? 'text-ink-muted' : ''}`} data-testid="coupon">
       <div className="flex items-baseline justify-between gap-3">
         <span className="min-w-0 break-words">
           <span className="mr-2 font-bold">{couponValueText(c)}</span>
           {c.name}
         </span>
-        <span className="shrink-0 text-xs text-gray-500">
-          {period !== 'active' && <span className="mr-1 rounded bg-gray-200 px-1 text-gray-700">{PERIOD_LABEL[period]}</span>}
+        <span className="shrink-0 text-xs text-ink-muted">
+          {period !== 'active' && <span className="mr-1 rounded bg-line px-1 text-ink-soft">{PERIOD_LABEL[period]}</span>}
           {localDate(c.expiresAt)} {localMonthDayTime(c.expiresAt).split(' ')[1]} 到期
         </span>
       </div>
-      <p className="mt-0.5 text-xs text-gray-500">{couponConditionSummary(c)}</p>
-      {!c.plannerUsable && <p className="mt-0.5 text-xs text-amber-800">不列入試算與到期提醒：{c.unusableReason}</p>}
+      <p className="mt-0.5 text-xs text-ink-muted">{couponConditionSummary(c)}</p>
+      {!c.plannerUsable && <p className="mt-0.5 text-xs text-warn">不列入試算與到期提醒：{c.unusableReason}</p>}
       {c.conditionText && (
-        <details className="mt-0.5 text-xs text-gray-500">
+        <details className="mt-0.5 text-xs text-ink-muted">
           <summary className="cursor-pointer">使用條件</summary>
           <p className="mt-1 break-words">{c.conditionText}</p>
         </details>
@@ -150,22 +150,28 @@ export function CouponPanel({ list = false }: { list?: boolean }) {
   const now = nowIso();
   const invalidFields = list ? invalidFieldsText(data.sync) : null;
   return (
-    <section className={list ? 'mt-6' : 'mt-3 border-t border-gray-200 pt-2'} aria-label="優惠券" data-testid="coupon-panel">
-      <h2 className={list ? 'mb-2 font-bold' : 'mb-1 text-xs font-bold'}>優惠券</h2>
-      <SyncStatus coupons={data.coupons} sync={data.sync} />
+    <section
+      className={list ? 'overflow-hidden rounded-xl border border-line bg-surface shadow-xs' : 'mt-3 border-t border-line pt-2'}
+      aria-label="優惠券"
+      data-testid="coupon-panel"
+    >
+      <div className={list ? 'px-4 pt-3 pb-3' : ''}>
+        <h2 className={list ? 'mb-1 text-sm font-semibold' : 'mb-1 text-xs font-bold'}>優惠券</h2>
+        <SyncStatus coupons={data.coupons} sync={data.sync} />
+      </div>
       {invalidFields && (
-        <p className="mt-1 text-xs text-amber-800" data-testid="coupon-invalid-fields">
+        <p className={`text-xs text-warn ${list ? 'px-4 pb-3' : 'mt-1'}`} data-testid="coupon-invalid-fields">
           無法解析的欄位：{invalidFields}
         </p>
       )}
       {list && coupons.length > 0 && (
         <>
-          <ul className="mt-2 divide-y divide-gray-100 rounded border border-gray-200" data-testid="coupon-list">
+          <ul className="divide-y divide-line border-y border-line" data-testid="coupon-list">
             {coupons.map((c) => (
               <CouponRow key={c.key} c={c} now={now} />
             ))}
           </ul>
-          <p className="mt-1 text-xs text-gray-500">
+          <p className="px-4 py-3 text-xs text-ink-muted">
             和 DLsite 的「マイページ → クーポン管理」核對張數；那一頁的 R18 券要勾選才會顯示。券的資料只存在這台電腦，不會匯出或送出。
           </p>
         </>

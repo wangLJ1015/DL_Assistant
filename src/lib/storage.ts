@@ -33,6 +33,8 @@ import {
   couponSyncStateSchema,
   type Coupon,
   type CouponSyncState,
+  exchangeRateSchema,
+  type ExchangeRate,
   notifiedKeySchema,
   recentNotificationSchema,
   ruleStateSchema,
@@ -61,6 +63,7 @@ export const STORAGE_KEYS = {
   coupons: 'coupons',
   couponSync: 'couponSync',
   lastManualSyncAt: 'lastManualSyncAt',
+  exchangeRate: 'exchangeRate',
 } as const;
 
 /** storage 讀回的陣列逐筆驗證，失敗的丟棄；以作品編號為 key 放進 Map（§3.2.3）。 */
@@ -116,6 +119,13 @@ export async function readItemsForExport(): Promise<{ items: Map<string, Tracked
 export async function readSnapshots(): Promise<Map<string, PriceSnapshot>> {
   const got = await browser.storage.local.get(STORAGE_KEYS.snapshots);
   return toValidatedMap(got[STORAGE_KEYS.snapshots], priceSnapshotSchema);
+}
+
+/** 最近一次查價時的匯率（F11）；還沒查過價時是 undefined，金額只顯示日圓。 */
+export async function readExchangeRate(): Promise<ExchangeRate | undefined> {
+  const got = await browser.storage.local.get(STORAGE_KEYS.exchangeRate);
+  const r = exchangeRateSchema.safeParse(got[STORAGE_KEYS.exchangeRate]);
+  return r.success ? r.data : undefined;
 }
 
 /** 今天（JST）的自動新增計數；日期不同或資料不符時從 0 開始。 */
@@ -328,6 +338,7 @@ export interface StorePatch {
   coupons?: Map<string, Coupon>;
   couponSync?: CouponSyncState;
   lastManualSyncAt?: string;
+  exchangeRate?: ExchangeRate;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -354,6 +365,7 @@ export async function writeStore(patch: StorePatch): Promise<void> {
   if (patch.coupons) out[STORAGE_KEYS.coupons] = [...patch.coupons.values()];
   if (patch.couponSync) out[STORAGE_KEYS.couponSync] = patch.couponSync;
   if (patch.lastManualSyncAt) out[STORAGE_KEYS.lastManualSyncAt] = patch.lastManualSyncAt;
+  if (patch.exchangeRate) out[STORAGE_KEYS.exchangeRate] = patch.exchangeRate;
   if (Object.keys(out).length > 0) await browser.storage.local.set(out);
 }
 

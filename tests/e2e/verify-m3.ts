@@ -20,6 +20,8 @@ const PRODUCT = JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/product-info-
   string,
   unknown
 >;
+// 不給匯率：這支腳本核對的是日圓金額，也順便確認還沒有匯率時只顯示日圓（台幣在 verify-m9.ts，F11）
+delete (PRODUCT.RJ01014447 as Record<string, unknown>).currency_price;
 const DLW = readFileSync(join(ROOT, 'tests/fixtures/dlwatcher-RJ01014447.json'), 'utf8');
 
 const results: { name: string; ok: boolean; detail: string }[] = [];
