@@ -1,6 +1,6 @@
 /*
  * 擴充功能頁面共用的顏色（§2 F7「外觀」）。元件用語意名稱（bg-surface、text-ink-muted），不直接寫 gray-500，深色模式才換得掉。
- * 只有 <html> 有 data-theme 的頁面會變深色（目前是儀表板）；其他頁面共用元件，一律是淺色。
+ * 只有 <html> 有 data-theme 的頁面會變深色（目前是儀表板與試算頁）；其他頁面共用元件，一律是淺色。
  * 對比由 tests/theme.test.ts 檢查，顏色請寫成 #rrggbb。
  */
 @custom-variant dark {

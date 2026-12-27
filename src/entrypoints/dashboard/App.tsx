@@ -1,13 +1,15 @@
 // §2 F7、§6.2 儀表板：追蹤清單表格＋單一作品的走勢圖＋等待建議＋最近的通知。
 // 擴充功能頁面直接讀 storage（§4.2），寫入一律送訊息給 background。
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
 import { CouponPanel } from '../../components/CouponPanel';
 import { ExportButton } from '../../components/ExportButton';
 import { Money, RateNote, useRate } from '../../components/Money';
+import { Logo } from '../../components/Logo';
 import { ThemeSwitch } from '../../components/Theme';
-import { BUTTON, BUTTON_QUIET } from '../../components/ui';
+import { BUTTON, BUTTON_QUIET, CARD, PAGE } from '../../components/ui';
 import { useClock } from '../../components/useClock';
+import { WorkFilterBar } from '../../components/WorkFilterBar';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
 import type { ExtMessage } from '../../lib/messages';
@@ -21,7 +23,7 @@ import {
   type TrackedItem,
 } from '../../lib/models';
 import { isOnSale } from '../../lib/rules';
-import { localDate, localMonthDayTime } from '../../lib/dates';
+import { jstDate, localDate, localMonthDayTime } from '../../lib/dates';
 import { REASON_TEXT, reasonText, send } from '../../lib/ext-client';
 import { onDbVersionChange, readAllHistory, readAllPriceLogs } from '../../lib/db';
 import {
@@ -33,11 +35,12 @@ import {
   summarizeLowest,
   type Trend,
 } from '../../lib/history';
-import { countPriced, endsSoon, findDeals, hasOtherPrice } from '../../lib/deals';
+import { countPriced, endsSoon, findDeals, lowestState, saleClock } from '../../lib/deals';
 import { extPageUrl, openTab } from '../../lib/nav';
 import { formatTwd, toTwd } from '../../lib/money';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
 import { readItems, readRecentNotifications, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
+import { applyWorkFilter, NO_FILTER, toListedWork, type WorkFilter } from '../../lib/work-list';
 import { TrendChart } from './TrendChart';
 
 interface Data {
@@ -206,8 +209,6 @@ function TargetEditor({ item, onError }: { item: TrackedItem; onError: (reason: 
 const REASON_WITH_TARGET: Record<string, string> = { ...REASON_TEXT, invalidTarget: '目標價請輸入 0～1,000,000 的整數' };
 const describe = (reason: string): string => REASON_WITH_TARGET[reason] ?? reasonText(reason) ?? '操作失敗，請稍後再試';
 
-const PAGE = 'mx-auto max-w-6xl px-4 py-6 text-sm text-ink sm:px-6';
-
 export function App() {
   const { data, dbOutdated } = useDashboardData();
   const lockFailed = useStorageLockFailed();
@@ -216,6 +217,7 @@ export function App() {
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
 
   const filter = useNotificationFilter(data?.recent ?? []);
+  const [listFilter, setListFilter] = useState<WorkFilter>(NO_FILTER);
   // 頁面一直開著時，特價也會截止：標示與摘要數字要跟著時間變
   const nowMs = useClock();
 
@@ -230,6 +232,10 @@ export function App() {
     if (!r.ok) setError(describe(r.reason));
   }, []);
 
+  // 傳給每一列的函式要固定，<Row> 的 memo 才有用：排序時只移動，不重畫
+  const toggle = useCallback((id: string) => setSelected((s) => (s === id ? null : id)), []);
+  const showError = useCallback((reason: string) => setError(describe(reason)), []);
+
   const rows: RowView[] = useMemo(() => {
     if (!data) return [];
     const all = data.items.map((item) => ({
@@ -243,14 +249,28 @@ export function App() {
     return all.filter((r) => ids.has(r.item.id));
   }, [data, filter]);
 
-  const selectedRow = rows.find((r) => r.item.id === selected);
+  const works = useMemo(() => {
+    if (!data) return null;
+    return rows.map((r) => ({
+      ...toListedWork(
+        { id: r.item.id, title: r.item.title, addedAt: r.item.addedAt, snapshot: r.snap, history: r.history, log: r.log },
+        data.settings,
+        nowMs,
+      ),
+      row: r,
+    }));
+  }, [data, rows, nowMs]);
+  const list = useMemo(() => works && applyWorkFilter(works, listFilter), [works, listFilter]);
+
+  // 被篩掉的那一列也不用算走勢
+  const selectedRow = list?.works.find((w) => w.id === selected)?.row;
   // 記住結果，不用每次 render 都重算；內容沒變時不重建圖表由 TrendChart 處理
   const trend = useMemo(
     () => (data && selectedRow ? buildTrend(selectedRow.history, selectedRow.log, data.settings) : null),
     [data, selectedRow],
   );
 
-  if (!data)
+  if (!data || !list)
     return (
       <main className={PAGE}>
         <p className="text-ink-muted">載入中…</p>
@@ -309,41 +329,48 @@ export function App() {
           {data.items.length === 0 ? '還沒有追蹤任何作品。' : '這則通知涵蓋的作品都不在追蹤清單裡了。'}
         </p>
       ) : (
-        // relative：表格裡的 sr-only 是絕對定位，沒有這個會跑出捲動區，窄視窗時整頁跟著左右捲
-        <div className={`${CARD} @container relative overflow-x-auto`}>
-          <table className="w-full border-collapse text-left">
-            <thead className="bg-raised text-xs whitespace-nowrap text-ink-muted">
-              <tr>
-                <th className="py-2.5 pr-3 pl-4 font-medium">作品</th>
-                <th className="px-2 py-2.5 font-medium xl:px-3">現價</th>
-                <th className="px-2 py-2.5 font-medium xl:px-3">原價</th>
-                <th className="px-2 py-2.5 font-medium xl:px-3">折扣</th>
-                <th className="px-2 py-2.5 font-medium xl:px-3">史低</th>
-                <th className="px-2 py-2.5 font-medium xl:px-3">距史低</th>
-                <th className="px-2 py-2.5 font-medium xl:px-3">折扣截止</th>
-                <th className="px-2 py-2.5 font-medium xl:px-3">狀態</th>
-                <th className="sticky right-0 bg-raised py-2.5 pr-4 pl-2">
-                  <span className="sr-only">展開走勢與設定</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <Row
-                  key={r.item.id}
-                  r={r}
-                  settings={data.settings}
-                  nowMs={nowMs}
-                  busy={busy.has(r.item.id)}
-                  trend={selected === r.item.id ? trend : null}
-                  onToggle={() => setSelected((s) => (s === r.item.id ? null : r.item.id))}
-                  onAction={(msg) => void run(r.item.id, msg)}
-                  onError={(reason) => setError(describe(reason))}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <WorkFilterBar value={listFilter} onChange={setListFilter} total={rows.length} result={list} className="mb-3" />
+          {list.works.length === 0 ? (
+            <NoMatch onClear={() => setListFilter((f) => ({ ...f, query: '', lowestOnly: false }))} />
+          ) : (
+            // relative：表格裡的 sr-only 是絕對定位，沒有這個會跑出捲動區，窄視窗時整頁跟著左右捲
+            <div className={`${CARD} @container relative overflow-x-auto`}>
+              <table className="w-full border-collapse text-left">
+                <thead className="bg-raised text-xs whitespace-nowrap text-ink-muted">
+                  <tr>
+                    <th className="py-2.5 pr-3 pl-4 font-medium">作品</th>
+                    <th className="px-2 py-2.5 font-medium xl:px-3">現價</th>
+                    <th className="px-2 py-2.5 font-medium xl:px-3">原價</th>
+                    <th className="px-2 py-2.5 font-medium xl:px-3">折扣</th>
+                    <th className="px-2 py-2.5 font-medium xl:px-3">史低</th>
+                    <th className="px-2 py-2.5 font-medium xl:px-3">距史低</th>
+                    <th className="px-2 py-2.5 font-medium xl:px-3">折扣截止</th>
+                    <th className="px-2 py-2.5 font-medium xl:px-3">狀態</th>
+                    <th className="sticky right-0 bg-raised py-2.5 pr-4 pl-2">
+                      <span className="sr-only">展開走勢與設定</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.works.map(({ row: r }) => (
+                    <Row
+                      key={r.item.id}
+                      r={r}
+                      settings={data.settings}
+                      nowMs={saleClock(r.snap, nowMs)}
+                      busy={busy.has(r.item.id)}
+                      trend={selected === r.item.id ? trend : null}
+                      onToggle={toggle}
+                      onAction={run}
+                      onError={showError}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
 
       {rows.length > 0 && <RateNote />}
@@ -353,17 +380,6 @@ export function App() {
         <RecentNotifications recent={data.recent} />
       </div>
     </main>
-  );
-}
-
-const CARD = 'rounded-xl border border-line bg-surface shadow-xs';
-
-function Logo() {
-  return (
-    <svg viewBox="0 0 32 32" className="size-8 shrink-0" aria-hidden="true">
-      <rect width="32" height="32" rx="9" className="fill-accent-solid" />
-      <path d="M7 10.5h6v5.5h6v5.5h6" className="fill-none stroke-white stroke-[2.5]" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
   );
 }
 
@@ -396,6 +412,17 @@ function Summary({ data, nowMs }: { data: Data; nowMs: number }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+function NoMatch({ onClear }: { onClear: () => void }) {
+  return (
+    <p className={`${CARD} px-4 py-10 text-center text-ink-muted`} data-testid="no-match">
+      沒有符合的作品。
+      <button type="button" className="ml-2 text-accent underline" onClick={onClear}>
+        清除篩選
+      </button>
+    </p>
   );
 }
 
@@ -449,16 +476,17 @@ function TrendPanel({ r, trend, settings }: { r: RowView; trend: Trend; settings
 interface RowProps {
   r: RowView;
   settings: Settings;
+  /** saleClock()：只用來判斷特價截止了沒有。 */
   nowMs: number;
   busy: boolean;
   /** 這一列展開時的走勢；沒有展開是 null。 */
   trend: Trend | null;
-  onToggle: () => void;
-  onAction: (msg: ExtMessage) => void;
+  onToggle: (id: string) => void;
+  onAction: (id: string, msg: ExtMessage) => Promise<void>;
   onError: (reason: string) => void;
 }
 
-function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: RowProps) {
+const Row = memo(function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: RowProps) {
   const selected = trend !== null;
   const { item, snap, history, log } = r;
   const onSale = snap ? isOnSale(snap, nowMs) : false;
@@ -471,25 +499,33 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
   const lastOk = lastAvailableAt(log) ?? (snap?.available ? snap.checkedAt : undefined);
 
   const distance = (() => {
-    if (!snap?.available || !best) return <span className="text-ink-muted">—</span>;
-    const d = snap.price - best.price;
-    if (d < 0)
-      return (
-        <span className="font-medium text-sale">
-          創新低 <Money yen={-d} stacked />
-        </span>
-      );
-    if (d === 0) {
-      if (low.dlwatcher) return <span className="font-medium text-sale">與史低同價</span>;
-      // 只有自己的紀錄：不說「史低」，而且要有別的價格可以比（v0.30）
-      if (hasOtherPrice(snap, log)) return <span className="font-medium text-sale">追蹤以來最低</span>;
-      return (
-        <span className="text-ink-muted" title="只有自己的紀錄，而且還沒有別的價格可以比">
-          —
-        </span>
-      );
+    const none = (why?: string) => (
+      <span className="text-ink-muted" title={why}>
+        —
+      </span>
+    );
+    if (!snap || !best) return none();
+    switch (lowestState(snap, low, log, nowMs)) {
+      case 'newLow':
+        return (
+          <span className="font-medium text-sale">
+            創新低 <Money yen={best.price - snap.price} stacked />
+          </span>
+        );
+      case 'lowest':
+        return <span className="font-medium text-sale">與史低同價</span>;
+      case 'ownLowest':
+        // 只有自己的紀錄：不說「史低」（v0.30）
+        return <span className="font-medium text-sale">追蹤以來最低</span>;
+      case 'above':
+        return <Money yen={snap.price - best.price} sign="+" stacked />;
+      case 'alone':
+        return none('只有自己的紀錄，而且還沒有別的價格可以比');
+      case 'ended':
+        return none('特價已經截止，還沒有重新查價');
+      case 'unknown':
+        return none();
     }
-    return <Money yen={d} sign="+" stacked />;
   })();
 
   return (
@@ -509,6 +545,7 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
               </WorkLink>
               <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
                 <span className="font-mono">{item.id}</span>
+                {snap?.releasedAt && <span data-testid="released">{jstDate(snap.releasedAt)} 發行</span>}
                 {item.paused && <span className="rounded-full bg-line px-2 py-0.5 text-ink-soft">已暫停</span>}
                 {history?.saleCount !== undefined && <span>累計打折 {history.saleCount} 次</span>}
               </div>
@@ -570,7 +607,7 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
         </td>
         {/* 視窗窄時表格左右捲，按鈕固定在右邊；底色跟著那一列，才蓋得住捲到下面的字 */}
         <td className="sticky right-0 bg-inherit py-3 pr-4 pl-2 text-right whitespace-nowrap">
-          <button type="button" className={BUTTON} onClick={onToggle} aria-expanded={selected}>
+          <button type="button" className={BUTTON} onClick={() => onToggle(item.id)} aria-expanded={selected}>
             {selected ? '收合' : '走勢'}
             <svg
               viewBox="0 0 12 12"
@@ -595,18 +632,23 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
                   type="button"
                   className={BUTTON}
                   disabled={busy}
-                  onClick={() => onAction({ type: 'setPaused', id: item.id, paused: !item.paused })}
+                  onClick={() => void onAction(item.id, { type: 'setPaused', id: item.id, paused: !item.paused })}
                 >
                   {item.paused ? '恢復追蹤' : '暫停追蹤'}
                 </button>
-                <button type="button" className={BUTTON} disabled={busy} onClick={() => onAction({ type: 'recheck', ids: [item.id] })}>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  onClick={() => void onAction(item.id, { type: 'recheck', ids: [item.id] })}
+                >
                   重新查價
                 </button>
                 <button
                   type="button"
                   className={`${BUTTON_QUIET} hover:text-sale`}
                   disabled={busy}
-                  onClick={() => onAction({ type: 'untrack', id: item.id })}
+                  onClick={() => void onAction(item.id, { type: 'untrack', id: item.id })}
                 >
                   移除
                 </button>
@@ -619,7 +661,7 @@ function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: R
       )}
     </>
   );
-}
+});
 
 /** §6.2：最近的通知，系統通知被 Windows 擋掉時也看得到。 */
 function RecentNotifications({ recent }: { recent: RecentNotification[] }) {

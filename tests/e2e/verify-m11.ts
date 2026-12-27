@@ -523,15 +523,58 @@ async function main() {
     const afterEnd = await counts();
     record('頁面開著時特價截止，摘要數字跟著時間更新', beforeEnd === '6,3,1,1' && afterEnd === '6,2,0,0', `${beforeEnd} → ${afterEnd}`);
 
-    // ---- 8. 其他頁面維持淺色 ----
+    // ---- 試算頁和儀表板用同一個設定（v0.37）----
     const planner = await openTab(`${EXT}/planner.html`);
-    for (const sid of [popup, planner]) await systemScheme(sid, 'dark');
-    await until(planner, `document.querySelector('[data-testid="money"]')`, 'planner');
+    await systemScheme(planner, 'light');
+    await until(planner, `document.querySelector('[data-pick]')`, 'planner');
+    await evaluate(
+      cdp,
+      planner,
+      `(() => { for (const id of ${JSON.stringify([workId(1), workId(2), workId(3), workId(5)])}) document.querySelector('[data-pick="' + id + '"]').click(); document.querySelector('[data-testid="add-manual"]').click(); })()`,
+    );
+    await until(planner, `document.querySelector('[data-plan="best"]')`, 'plan');
+    const followed: string[] = [];
+    let followOk = true;
+    for (const mode of ['light', 'dark'] as const) {
+      await pick(dash, mode);
+      const same = await until(planner, `document.documentElement.dataset.theme === '${mode}'`, `planner ${mode}`, 5000);
+      await cdp.send('Page.bringToFront', {}, planner);
+      // 資訊卡也要看：滑鼠移到第一張封面
+      await evaluate(cdp, planner, 'window.scrollTo(0, 0)');
+      const p = (await evaluate(
+        cdp,
+        planner,
+        `(() => { const r = document.querySelector('[data-pick="${workId(2)}"]').closest('label').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+      )) as { x: number; y: number };
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }, planner);
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...p }, planner);
+      const card = await until(planner, `document.querySelector('[data-testid="work-info"]')`, 'work info', 3000);
+      await sleep(400);
+      const a = (await evaluate(cdp, planner, LOW_CONTRAST)) as { seen: number; bad: string[] };
+      const color = await pageColor(planner);
+      followOk &&= same && card && a.seen > 60 && a.bad.length === 0 && color === (mode === 'dark' ? DARK_PAGE : LIGHT_PAGE);
+      followed.push(`${mode} ${color} ${a.seen} 段${a.bad.length ? `，不足：${a.bad.slice(0, 8).join(' / ')}` : ''}`);
+      await shoot(planner, `planner-${mode}`);
+    }
+    record('儀表板改了深淺色，開著的試算頁跟著變，文字都看得清楚（含資訊卡）', followOk, followed.join('；'));
+    await pick(planner, 'light');
+    record(
+      '在試算頁也能切換，儀表板跟著變',
+      (await until(dash, `document.documentElement.dataset.theme === 'light'`, 'dashboard follows', 5000)) &&
+        (await stored(dash)) === 'light',
+    );
+    await pick(dash, 'dark');
+    await until(dash, `document.documentElement.dataset.theme === 'dark'`, 'back to dark', 5000);
+
+    // ---- 8. 其他頁面維持淺色 ----
+    const lookup = await openTab(`${EXT}/lookup.html?id=${REAL}`);
+    for (const sid of [popup, lookup]) await systemScheme(sid, 'dark');
+    await until(lookup, `document.querySelector('[data-testid="money"]')`, 'lookup');
     const others: string[] = [];
     let othersOk = true;
     for (const [name, sid] of [
       ['popup', popup],
-      ['試算頁', planner],
+      ['臨時查詢', lookup],
     ] as const) {
       const look = (await evaluate(
         cdp,
@@ -541,7 +584,7 @@ async function main() {
       othersOk &&= look.scheme !== 'dark' && look.theme === '' && look.yen === 'rgb(92, 101, 115)';
       others.push(`${name} ${JSON.stringify(look)}`);
     }
-    record('popup 與試算頁共用元件，但維持淺色（儀表板選深色、系統也是深色時）', othersOk, others.join('；'));
+    record('popup 與臨時查詢共用元件，但維持淺色（儀表板選深色、系統也是深色時）', othersOk, others.join('；'));
 
     // ---- 9. 視窗變窄時不會整頁左右捲 ----
     const overflow: string[] = [];

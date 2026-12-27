@@ -213,6 +213,26 @@ describe('exchangeRateFrom (F11)', () => {
   });
 });
 
+describe('release date (regist_date, v0.37)', () => {
+  const CHECKED = '2026-12-27T00:00:00.000Z';
+  const snapOf = (regist_date: unknown, prev?: Parameters<typeof toSnapshot>[1]) => {
+    const r = parseProductInfoResponse(JSON.stringify({ RJ01014447: { ...(realEntry as object), regist_date } }), ['RJ01014447']);
+    if (!r.ok) throw new Error('parse');
+    return toSnapshot(r.found.get('RJ01014447')!, prev, CHECKED)!;
+  };
+  it('is Japan time', () => expect(snapOf('2023-01-16 00:00:00').releasedAt).toBe('2023-01-15T15:00:00.000Z'));
+  it.each([null, undefined, '', '2023-02-30 00:00:00', '2023/01/16', 20230116, 'x'.repeat(100)])(
+    '%j is ignored without losing the work',
+    (v) => {
+      expect(snapOf(v)).not.toHaveProperty('releasedAt');
+      expect(snapOf(v).price).toBeGreaterThan(0);
+    },
+  );
+  it('keeps the known date when a later reply has none', () => {
+    expect(snapOf(null, snapOf('2023-01-16 00:00:00')).releasedAt).toBe('2023-01-15T15:00:00.000Z');
+  });
+});
+
 describe('toSnapshot', () => {
   const parsed = parseProductInfoResponse(FIXTURE, ['RJ01014447', 'RJ99999999']);
   if (!parsed.ok) throw new Error('fixture');
@@ -232,6 +252,7 @@ describe('toSnapshot', () => {
       bulkbuyKey: 'set20261120anniv65',
       pointRate: 6,
       couponFacts: { siteId: 'home', workType: 'SOU', customGenres: expect.any(Array), noReduction: false },
+      releasedAt: '2023-01-15T15:00:00.000Z',
       checkedAt: '2026-11-23T06:00:00.000Z',
     });
   });

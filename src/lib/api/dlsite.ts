@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { isWorkId, normalizeImageUrl } from '../ids';
 import { intIn, optionalText, summarizeIssues, truncateChars } from '../schema';
-import { resolveDiscountEnd } from '../dates';
+import { parseJst, resolveDiscountEnd } from '../dates';
 import { exchangeRateSchema, type ExchangeRate, type PriceSnapshot, type TrackedItem } from '../models';
 
 /** 一件作品的欄位（未列出的欄位由 zod 去掉）。2026-11-23 實測：沒有打折時 discount_rate、campaign_id、discount_end_date 不出現。 */
@@ -23,6 +23,8 @@ export const productEntrySchema = z.object({
   is_noreduction: z.boolean(),
   /** 組合折扣（まとめ買い）活動；只用來在試算頁提示，看不懂時當作沒有，不影響這一筆的其他欄位。 */
   bulkbuy_key: optionalText(100).catch(undefined),
+  /** 販売日（JST，`YYYY-MM-DD HH:mm:ss`）；只用來排序與顯示，看不懂時當作沒有，不影響這一筆的其他欄位。 */
+  regist_date: optionalText(40).catch(undefined),
   /** 各幣別換算值（沒有四捨五入）；只讀日圓與台幣來推算匯率（F11）。看不懂時當作沒有，不影響這一筆的其他欄位。 */
   currency_price: z
     .object({ JPY: z.number().min(0).max(1_000_000), TWD: z.number().min(0).max(1_000_000) })
@@ -138,6 +140,8 @@ function availableFrom(info: ProductInfo, checkedAt: string, prev?: PriceSnapsho
   };
   if (e.campaign_id !== undefined) snap.campaignId = e.campaign_id;
   if (e.bulkbuy_key !== undefined) snap.bulkbuyKey = e.bulkbuy_key;
+  const releasedAt = (e.regist_date !== undefined ? parseJst(e.regist_date) : null) ?? prev?.releasedAt;
+  if (releasedAt !== undefined) snap.releasedAt = releasedAt;
   if (e.discount_end_date !== undefined) {
     const end = resolveDiscountEnd(e.discount_end_date, checkedAt);
     if (end.kind === 'known') snap.discountEnd = end.iso;

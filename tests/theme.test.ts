@@ -22,9 +22,9 @@ function contrast(a: string, b: string): number {
 
 /** 文字顏色 → 會放在哪些底色上。 */
 const TEXT_ON: Record<string, string[]> = {
-  ink: ['page', 'surface', 'raised', 'accent-soft'],
-  'ink-soft': ['page', 'surface', 'raised', 'accent-soft', 'line'],
-  'ink-muted': ['page', 'surface', 'raised', 'accent-soft'],
+  ink: ['page', 'surface', 'raised', 'accent-soft', 'good-soft'],
+  'ink-soft': ['page', 'surface', 'raised', 'accent-soft', 'line', 'placeholder'],
+  'ink-muted': ['page', 'surface', 'raised', 'accent-soft', 'good-soft'],
   accent: ['page', 'surface', 'raised', 'warn-soft'],
   sale: ['page', 'surface', 'raised', 'accent-soft', 'sale-soft'],
   warn: ['page', 'surface', 'raised', 'accent-soft', 'warn-soft'],

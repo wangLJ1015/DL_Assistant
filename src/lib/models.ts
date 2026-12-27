@@ -17,7 +17,7 @@ export const rulesSchema = z
   })
   .strict();
 
-/** 儀表板的外觀（F7，v0.35）。 */
+/** 儀表板與試算頁的外觀（F7，v0.35）。 */
 export const themeSchema = z.enum(['system', 'light', 'dark']);
 export type Theme = z.infer<typeof themeSchema>;
 
@@ -102,6 +102,8 @@ export const priceSnapshotSchema = z
     couponFacts: couponFactsSchema,
     /** 組合折扣活動（bulkbuy_key）：試算不計入，只提示。 */
     bulkbuyKey: z.string().min(1).max(100).optional(),
+    /** 發行日（API 的 regist_date，v0.37）。日本時間的日期，顯示用 jstDate()。 */
+    releasedAt: isoSchema.optional(),
     /** v0.34 起不再寫入（台幣改用 exchangeRate 換算）；以前存的快照還有，拿掉欄位會讓整筆驗證失敗。 */
     priceTwd: price.optional(),
     checkedAt: isoSchema,

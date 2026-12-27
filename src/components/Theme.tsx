@@ -17,6 +17,7 @@ import { send, SETTINGS_TIMEOUT_MS } from '../lib/ext-client';
 import type { WriteReply } from '../lib/messages';
 import type { Theme } from '../lib/models';
 import { readSettings, STORAGE_KEYS } from '../lib/storage';
+import { SEGMENT, SEGMENTS } from './ui';
 
 interface ThemeState {
   /** 使用者選的。 */
@@ -59,7 +60,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void load();
-    // 另一個儀表板分頁改了也跟著變
+    // 另一個分頁（儀表板或試算頁）改了也跟著變
     const onChanged = (changes: Record<string, unknown>, area: string) => {
       if (area === 'local' && STORAGE_KEYS.settings in changes && pending.current === 0) void load();
     };
@@ -137,14 +138,10 @@ export function ThemeSwitch({ onError }: { onError: (reason: string) => void }) 
     if (!reply.ok) onError(reply.reason);
   };
   return (
-    <fieldset className="flex rounded-lg border border-line bg-raised p-0.5" data-testid="theme-switch">
+    <fieldset className={SEGMENTS} data-testid="theme-switch">
       <legend className="sr-only">外觀</legend>
       {OPTIONS.map((o) => (
-        <label
-          key={o.theme}
-          title={o.title}
-          className="relative flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs text-ink-muted hover:text-ink has-checked:bg-surface has-checked:font-medium has-checked:text-ink has-checked:shadow-sm has-checked:ring-1 has-checked:ring-line-strong has-focus-visible:outline-2 has-focus-visible:outline-accent"
-        >
+        <label key={o.theme} title={o.title} className={SEGMENT}>
           <input
             type="radio"
             name="theme"
