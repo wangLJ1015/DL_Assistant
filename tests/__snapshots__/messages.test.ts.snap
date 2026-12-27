@@ -913,6 +913,9 @@ exports[`message schemas > replies of badgeInfo and lookup are locked by snapsho
                 "minimum": 0,
                 "type": "integer",
               },
+              "releasedAt": {
+                "type": "string",
+              },
             },
             "required": [
               "id",

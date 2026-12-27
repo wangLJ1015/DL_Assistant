@@ -69,6 +69,8 @@ export interface WorkView {
   paused: boolean;
   /** 還沒有價格時是 undefined（查詢中或查不到）。 */
   snapshot: PriceSnapshot | undefined;
+  history: HistoryRecord | undefined;
+  log: PriceLogEntry[];
   lowest: LowestSummary;
   /** 有 DLWatcher 的史低，或自己的紀錄裡有別的價格；否則「最低」只是在和自己比（§2 F15）。 */
   comparable: boolean;
@@ -92,6 +94,8 @@ export function toWorkView(id: string, data: PlannerData, lookup: LookupReply | 
     tracked: item !== undefined,
     paused: item?.paused === true,
     snapshot,
+    history,
+    log,
     lowest,
     comparable: lowest.dlwatcher !== undefined || (snapshot !== undefined && hasOtherPrice(snapshot, log)),
     suggestWait:

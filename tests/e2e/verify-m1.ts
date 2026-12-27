@@ -200,6 +200,13 @@ async function main() {
         `document.querySelector('[data-work-id="${TEST_WORK}"] a')?.getAttribute('href') ?? ''`,
       )) as string;
       record('popup 手動加入作品後顯示現價（M1）', true, `${title.slice(0, 30)}… ${priceText}`);
+      // F7：真的商品 API 有發行日期（regist_date 沒有正式文件，改版時這裡會先發現）
+      const released = (await evaluate(
+        cdp,
+        pg,
+        `chrome.storage.local.get('snapshots').then((r) => r.snapshots?.find((s) => s.id === '${TEST_WORK}')?.releasedAt ?? '')`,
+      )) as string;
+      record('真的商品 API 讀得到發行日期（F7）', /^\d{4}-\d{2}-\d{2}T/.test(released), released);
       // F11：真的商品 API 回應推算得出匯率（currency_price 沒有正式文件，改版時這裡會先發現）
       const rate = (await evaluate(cdp, pg, `chrome.storage.local.get('exchangeRate').then((r) => r.exchangeRate ?? null)`)) as {
         twdPerJpy: number;

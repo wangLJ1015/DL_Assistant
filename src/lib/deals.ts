@@ -1,6 +1,6 @@
 // F9 popup 的優惠摘要：追蹤中、現在有優惠的作品。純函式。
 import { isoToMs } from './dates';
-import { summarizeLowest } from './history';
+import { summarizeLowest, type LowestSummary } from './history';
 import type { HistoryRecord, PriceLogEntry, PriceSnapshot, Settings, TrackedItem } from './models';
 import { ENDING_WITHIN_MS, isOnSale, lowestBaseline } from './rules';
 
@@ -36,8 +36,7 @@ export function findDeals(
     const onSale = isOnSale(snapshot, nowMs);
     // 特價已經截止：手上的可能還是特價時的價格，不能拿來和目標價比。
     // 截止日過期 7 天以上（discountEndStale，§5.5）是查價當下日期就不可信，價格是剛查到的，照樣比。
-    const ended = snapshot.isDiscount && !onSale && !snapshot.discountEndStale;
-    const target = !ended && item.targetPrice !== undefined && snapshot.price <= item.targetPrice;
+    const target = !saleEnded(snapshot, nowMs) && item.targetPrice !== undefined && snapshot.price <= item.targetPrice;
     if (!onSale && !target) continue;
     const tags: DealTag[] = [];
     const low = summarizeLowest(histories.get(item.id), logs.get(item.id) ?? [], settings);
@@ -69,6 +68,27 @@ export function hasOtherPrice(s: PriceSnapshot, log: readonly PriceLogEntry[]): 
   if (s.episode) return lowestBaseline(undefined, log, s.episode.startedAt) !== undefined;
   return log.some((e) => e.status === undefined && e.price !== s.price);
 }
+
+/**
+ * 現價和史低的關係。儀表板的「距史低」與「只看現價是史低」的篩選用同一個判斷，看到的和篩出來的才會一致。
+ * - newLow：比史低還低；lowest：和 DLWatcher 的史低同價；ownLowest：只有自己的紀錄，是追蹤以來最低
+ * - alone：只有自己的紀錄，而且沒有別的價格可以比；above：比史低高
+ * - ended：特價已經截止、還沒重新查價，手上的可能還是特價時的價格；unknown：沒有現價或史低
+ */
+export type LowestState = 'newLow' | 'lowest' | 'ownLowest' | 'alone' | 'above' | 'ended' | 'unknown';
+export function lowestState(s: PriceSnapshot | undefined, low: LowestSummary, log: readonly PriceLogEntry[], nowMs: number): LowestState {
+  if (!s?.available || !low.best) return 'unknown';
+  if (saleEnded(s, nowMs)) return 'ended';
+  if (s.price > low.best.price) return 'above';
+  if (s.price < low.best.price) return 'newLow';
+  if (low.dlwatcher) return 'lowest';
+  return hasOtherPrice(s, log) ? 'ownLowest' : 'alone';
+}
+export const isAtLowest = (state: LowestState): boolean => state === 'newLow' || state === 'lowest' || state === 'ownLowest';
+
+/** 查價當時在特價，現在已經過了截止時間。截止日不可信的（discountEndStale，§5.5）不算：價格是剛查到的。 */
+export const saleEnded = (s: PriceSnapshot, nowMs: number): boolean =>
+  s.isDiscount && !s.discountEndStale && s.discountEnd !== undefined && isoToMs(s.discountEnd) <= nowMs;
 
 export interface PricedCounts {
   /** 沒有暫停、而且有現價可以判斷的件數。 */

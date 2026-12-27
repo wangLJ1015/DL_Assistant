@@ -4,7 +4,7 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 
 **先讀這份，再依任務只讀規格裡相關的章節。** SPEC.md 加上 `docs/` 很長，不要整份讀，用 `grep -n "§4.1\|### 4.1"` 之類的方式找到章節再讀那一段。
 
-## 1. 目前狀態（2026-12-26）
+## 1. 目前狀態（2026-12-27）
 
 | 里程碑 | 狀態 |
 |---|---|
@@ -18,9 +18,10 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | M8 購買試算（分單＋用券最佳化、`planner.html`、比較表、「留著不用」） | ✅ 完成，依審查修正（v0.27），PR #6 已合併；還沒有用真的券、真的購物車金額核對 |
 | M9 匯出、台幣參考價（v0.34 起改成金額以台幣為主）、popup 的優惠摘要與最近的通知 | ✅ 完成，依審查修正（v0.31），PR #7 已合併 |
 | M10 設定頁 `options.html`（查價週期、通知開關、不顯示作品名稱、隱私說明） | ✅ 完成，依審查修正（v0.33），PR #8 已合併 |
-| M11 儀表板的外觀（版面、摘要數字、淺色／深色／跟隨系統） | ✅ 完成，依審查修正（v0.36） |
+| M11 儀表板的外觀（版面、摘要數字、淺色／深色／跟隨系統） | ✅ 完成，依審查修正（v0.36），PR #10 已合併 |
+| M12 清單的搜尋、篩選、排序與試算頁的封面圖、深淺色 | ✅ 完成（v0.37） |
 
-v1 的里程碑到 M9 為止，M10 補上規格有寫、但一直沒有介面的設定，M11 是使用者要求的儀表板美化；之後是 SPEC.md §9 的「第二階段（選做）」，要做哪一項由使用者決定。
+v1 的里程碑到 M9 為止，M10 補上規格有寫、但一直沒有介面的設定，M11、M12 是使用者要求的儀表板與試算頁改進；之後是 SPEC.md §9 的「第二階段（選做）」，要做哪一項由使用者決定。
 
 - 規格版本：看 SPEC.md 第 3 行；每一版改了什麼看 CHANGELOG.md 最上面幾條。
 - `main` 在 GitHub（`wangLJ1015/DL_Assistant`）。CI（`.github/workflows/ci.yml`）在 push 與 PR 時跑格式、lint、型別、單元測試、建置、manifest 檢查。
@@ -62,7 +63,8 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m7     # M7 實機驗證�
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m8     # M8 實機驗證（購買試算與 n=15 的計算時間，約 1 分鐘，不連網；M8_SCREENSHOT=<資料夾> 另存畫面）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m9     # M9 實機驗證（匯出、台幣顯示、popup 摘要，約 15 秒，不連網；M9_SCREENSHOT=<資料夾> 另存畫面）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m10    # M10 實機驗證（設定頁，約 40 秒，不連網；M10_SCREENSHOT=<資料夾> 另存畫面）
-COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m11    # M11 實機驗證（儀表板的外觀與深淺色，不到 1 分鐘，不連網；M11_SCREENSHOT=<資料夾> 另存畫面）
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m11    # M11 實機驗證（儀表板與試算頁的外觀與深淺色，不到 1 分鐘，不連網；M11_SCREENSHOT=<資料夾> 另存畫面）
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m12    # M12 實機驗證（清單的搜尋、篩選、排序與試算頁的封面圖，約 30 秒，不連網；M12_SCREENSHOT=<資料夾> 另存畫面）
 node tests/e2e/check-context-menu.ts                           # 原生右鍵選單（Windows 桌面，會跳出 Chrome 視窗約 20 秒，不連網）
 ```
 
@@ -112,7 +114,9 @@ node tests/e2e/check-context-menu.ts                           # 原生右鍵選
 - **送訊息給分頁一定要有逾時**（M7 審查）：被 Chrome 凍結或停在 `alert()` 的分頁，`tabs.sendMessage` 不回覆也不報錯，`await` 會一直等。
 - **設定頁寫的行為要對照程式**（M10 審查）：隱私與查價時機的說明直接抄規格，結果有兩句和實際不符。改了請求的時機（查價、臨時查詢、優惠券同步）時，要一起改 `options/App.tsx`、`SettingToggle.tsx` 的說明與 SPEC.md §3.3。
 - **金額**（v0.34）：儲存與計算一律用日圓，只在顯示時換算。頁面用 `<Money yen={…} />`，通知用 `moneyText()`；匯率在 storage 的 `exchangeRate`，還沒有時只寫日圓。實機驗證的假商品 API 只要有 `currency_price`，查價後畫面就會變成台幣；要核對日圓金額的腳本（m3、m8）把它拿掉。
-- **顏色**（v0.35）：儀表板與共用元件用 `theme.css` 的語意顏色（`bg-surface`、`text-ink-muted`、`text-sale`…），不要直接寫 `text-gray-500`，深色模式換不掉。改顏色後跑 `tests/theme.test.ts` 與 `verify:m11`。儀表板預設跟隨系統，實機驗證要看顏色時先用 `Emulation.setEmulatedMedia` 固定深淺色。要讓別的頁面也有深色：`<html data-theme="system">` 加上 `ThemeProvider`，再把那一頁的灰階換掉。
+- **清單的篩選與排序**（v0.37）：儀表板與試算頁共用 `lib/work-list.ts`、`lib/search.ts`，現價是不是史低一律用 `lowestState()`，不要各寫一份。清單最多 1,000 件：每一列（`Row`）與封面（`Cover`）都是 `memo`，傳進去的函式與物件要固定，不然每次打字都全部重畫。
+- **發行日期**（v0.37）：`releasedAt` 是日本時間的 0 點，顯示用 `jstDate()`；用 `localDate()` 在台灣會變成前一天。
+- **顏色**（v0.35）：儀表板、試算頁與共用元件用 `theme.css` 的語意顏色（`bg-surface`、`text-ink-muted`、`text-sale`…），不要直接寫 `text-gray-500`，深色模式換不掉。改顏色後跑 `tests/theme.test.ts` 與 `verify:m11`。儀表板預設跟隨系統，實機驗證要看顏色時先用 `Emulation.setEmulatedMedia` 固定深淺色。要讓別的頁面也有深色：`<html data-theme="system">` 加上 `ThemeProvider`，再把那一頁的灰階換掉。
 - **`sr-only` 是絕對定位**（v0.35 踩到）：放在會捲動的區塊裡時，外層要有 `relative`，不然窄視窗時整頁會跟著左右捲。
 - **拿掉存過的欄位**（v0.34）：storage 的 schema 是 `.strict()`，直接刪掉欄位會讓舊資料整筆驗證失敗、被丟掉。停用的欄位要留在 schema 裡（例如 `priceTwd`）。
 - **zod 4 的 `z.unknown()` 會要求鍵存在**：外部資料裡可以省略的欄位要寫 `.optional()`。
@@ -138,7 +142,7 @@ src/entrypoints/dlsite-content.ts   content script 入口（F1、F2）
 src/entrypoints/popup/              popup（React）
 src/entrypoints/dashboard/          儀表板頁面（React＋Chart.js，M5）：表格、走勢圖、等待建議、最近的通知
 src/entrypoints/lookup/             右鍵查史低的小視窗 lookup.html（M6）
-src/entrypoints/planner/            購買試算頁 planner.html（M8）：App.tsx、usePlannerData.ts（資料與臨時查價）、usePlan.ts（何時重算）
+src/entrypoints/planner/            購買試算頁 planner.html（M8）：App.tsx、WorkPicker.tsx（封面圖與資訊卡，M12）、usePlannerData.ts（資料與臨時查價）、usePlan.ts（何時重算）
 src/entrypoints/options/            設定頁 options.html（M10；目錄名稱是 WXT 產生 options_ui 的約定）
 src/content/                        content script 的邏輯（原生 DOM）：cart.ts（F1、F2）、badge.ts（F8、F12 徽章）、coupons.ts（F14 請求）、sync-now.ts
 src/lib/api/endpoints.ts            apiGet、assertAllowed、端點表；唯一可以 fetch 的檔案
@@ -152,6 +156,7 @@ src/lib/lookup.ts                   臨時查史低的快取與查詢、加入�
 src/lib/recheck-cooldown.ts          重新查價的 10 分鐘冷卻（recheck 與 lookup 共用）
 src/lib/badge-info.ts, rate-limit.ts, context-menu.ts   badgeInfo 的回覆、每分鐘上限、右鍵選單（background 專用）
 src/lib/coupons/                    優惠券（M7）：parse.ts（content script）、sync.ts（background）、eligibility.ts、expiring.ts、status.ts（純函式）
+src/lib/work-list.ts, search.ts      清單的篩選與排序、名稱的模糊搜尋（M12，純函式）
 src/lib/planner/                    購買試算（M8）：optimize.ts（DP，純函式）、candidates.ts（哪些券列入）、run.ts（要不要用 worker）、worker.ts
 src/lib/text.ts                     htmlToText（唯一用 DOMParser 的地方，content script 專用）
 src/lib/money.ts                    日圓換算台幣與金額文字（F11，純函式）
@@ -161,7 +166,7 @@ src/lib/chart.ts                    走勢線段 → Chart.js 資料點與虛線
 src/lib/notify.ts                   通知內容、chrome.notifications、點擊（§6.2）
 src/lib/ids.ts, nav.ts, selectors.ts, dates.ts, schema.ts
 src/lib/ext-client.ts               擴充功能頁面送訊息的共用函式
-src/components/                     WorkLink、NavLink、ExportButton（只有這三個可以寫 <a>）、WorkImage、Money（金額一律用它）、Theme 與 theme.css（深淺色）、ui.ts（按鈕樣式）、useClock（顯示用的現在）、SettingToggle、LookupPanel、CouponPanel
+src/components/                     WorkLink、NavLink、ExportButton（只有這三個可以寫 <a>）、WorkImage、Money（金額一律用它）、Theme 與 theme.css（深淺色）、ui.ts（按鈕、卡片等樣式）、WorkFilterBar（搜尋、篩選、排序）、Logo、useClock（顯示用的現在）、SettingToggle、LookupPanel、CouponPanel
 scripts/manifest-policy.ts          權限、CSP、content script 設定的唯一來源
 scripts/check-manifest.ts           manifest 與打包結果檢查
 eslint.config.js                    安全規則（每條都有 lint fixture）
