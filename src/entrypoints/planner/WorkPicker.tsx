@@ -6,7 +6,7 @@ import { BUTTON, CARD, FIELD, SEGMENT, SEGMENTS } from '../../components/ui';
 import { WorkFilterBar } from '../../components/WorkFilterBar';
 import { WorkImage } from '../../components/WorkImage';
 import { jstDate, localDate, localMonthDayTime } from '../../lib/dates';
-import { lowestState, saleEnded } from '../../lib/deals';
+import { lowestState, saleClock, saleEnded } from '../../lib/deals';
 import { isWorkId } from '../../lib/ids';
 import { MAX_PLAN_WORKS } from '../../lib/planner/optimize';
 import { isOnSale } from '../../lib/rules';
@@ -93,8 +93,9 @@ export function WorkPicker({ data, lookups, selected, manual, nowMs, onAdd, onRe
         </div>
         <ManualInput
           onSubmit={(id) => {
-            // 切回「全部」：手動輸入的不在購物車與追蹤清單裡，不切的話看不到剛加的那件
+            // 切回「全部」並清掉篩選：不然看不到剛加的那件
             setSource('all');
+            setFilter((f) => ({ ...f, query: '', lowestOnly: false }));
             onManual(id);
           }}
         />
@@ -192,12 +193,17 @@ function CoverGrid({ works, selected, full, nowMs, onAdd, onRemove }: GridProps)
   // 每次 render 都是新的函式：放在 ref，封面才不用跟著重畫
   const toggle = useRef<(id: string, on: boolean) => void>(() => undefined);
   useLayoutEffect(() => {
-    toggle.current = (id, on) => (on ? onRemove(id) : onAdd([id]));
+    toggle.current = (id, on) => {
+      if (on) onRemove(id);
+      else if (!full) onAdd([id]);
+    };
   });
   const onToggle = useCallback((id: string, on: boolean) => toggle.current(id, on), []);
 
   const picked = new Set(selected);
   const shown = active && works.find((w) => w.id === active.id);
+  // 被篩掉的封面直接從頁面移除，不會有「移開」事件：不清掉的話，之後篩選放寬時資訊卡會自己跑出來
+  if (active && !shown) setActive(null);
   return (
     <>
       <ul
@@ -207,7 +213,18 @@ function CoverGrid({ works, selected, full, nowMs, onAdd, onRemove }: GridProps)
       >
         {works.map((w) => {
           const on = picked.has(w.id);
-          return <Cover key={w.id} view={w.view} on={on} disabled={!on && full} onToggle={onToggle} onEnter={enter} onLeave={leave} />;
+          return (
+            <Cover
+              key={w.id}
+              view={w.view}
+              nowMs={saleClock(w.view.snapshot, nowMs)}
+              on={on}
+              blocked={!on && full}
+              onToggle={onToggle}
+              onEnter={enter}
+              onLeave={leave}
+            />
+          );
         })}
       </ul>
       {active && shown && (
@@ -222,30 +239,35 @@ function CoverGrid({ works, selected, full, nowMs, onAdd, onRemove }: GridProps)
 
 interface CoverProps {
   view: WorkView;
+  /** saleClock()：只用來判斷特價截止了沒有。 */
+  nowMs: number;
   on: boolean;
-  disabled: boolean;
+  /** 已經選滿：不能再選，但還是移得到、看得到資訊，所以不用 disabled。 */
+  blocked: boolean;
   onToggle: (id: string, on: boolean) => void;
   onEnter: (id: string, anchor: HTMLElement) => void;
   onLeave: (id: string) => void;
 }
 
-/** 一張封面就是一個核取方塊；名稱與價格給螢幕閱讀器，畫面上由資訊卡顯示。 */
-const Cover = memo(function Cover({ view: v, on, disabled, onToggle, onEnter, onLeave }: CoverProps) {
+/** 一張封面就是一個核取方塊；名稱、價格、折扣與史低給螢幕閱讀器，畫面上由資訊卡顯示。 */
+const Cover = memo(function Cover({ view: v, nowMs, on, blocked, onToggle, onEnter, onLeave }: CoverProps) {
   const s = v.snapshot;
+  const onSale = s !== undefined && isOnSale(s, nowMs);
   return (
     <li>
       <label
         // content-visibility：捲動區外的封面不排版也不畫，上千件時才順
-        className="group relative block aspect-[4/3] [content-visibility:auto] cursor-pointer overflow-hidden rounded-lg bg-placeholder ring-1 ring-line-strong hover:ring-2 hover:ring-accent has-checked:ring-3 has-checked:ring-accent has-focus-visible:outline-3 has-focus-visible:outline-offset-4 has-focus-visible:outline-accent has-disabled:cursor-not-allowed"
-        // 觸控沒有「移上去」，點一下只切換勾選
-        onPointerEnter={(e) => e.pointerType !== 'touch' && onEnter(v.id, e.currentTarget)}
-        onPointerLeave={() => onLeave(v.id)}
+        className="group relative block aspect-[4/3] [content-visibility:auto] cursor-pointer overflow-hidden rounded-lg bg-placeholder ring-1 ring-line-strong hover:ring-2 hover:ring-accent has-checked:ring-3 has-checked:ring-accent has-focus-visible:outline-3 has-focus-visible:outline-offset-4 has-focus-visible:outline-accent has-aria-disabled:cursor-not-allowed"
+        // 觸控沒有「移上去」：點一下就選取並顯示，手指離開後留著，點別的地方才關；捲動時（cancel）不顯示
+        onPointerEnter={(e) => onEnter(v.id, e.currentTarget)}
+        onPointerLeave={(e) => e.pointerType !== 'touch' && onLeave(v.id)}
+        onPointerCancel={() => onLeave(v.id)}
       >
         <input
           type="checkbox"
           className="sr-only"
           checked={on}
-          disabled={disabled}
+          aria-disabled={blocked}
           data-pick={v.id}
           onChange={() => onToggle(v.id, on)}
           onFocus={(e) => e.target.matches(':focus-visible') && onEnter(v.id, e.target.parentElement!)}
@@ -253,10 +275,16 @@ const Cover = memo(function Cover({ view: v, on, disabled, onToggle, onEnter, on
         />
         <span className="sr-only">
           {v.title}，{s ? s.available ? <Money yen={s.price} /> : '目前查不到' : '還沒有價格'}
+          {onSale && `，${s.discountRate}% OFF`}
+          {s?.available && (
+            <>
+              ，<LowestLine view={v} nowMs={nowMs} />
+            </>
+          )}
         </span>
         <WorkImage
           url={v.imageUrl}
-          className={`size-full object-cover ${disabled ? 'opacity-40' : ''}`}
+          className={`size-full object-contain ${blocked ? 'opacity-40' : ''}`}
           fallback={
             <span className="flex size-full items-center justify-center p-1.5" aria-hidden="true">
               <span className="line-clamp-4 text-center text-xs break-all text-ink-soft">{v.title}</span>
@@ -280,7 +308,8 @@ const CARD_GAP = 8;
 
 /**
  * 封面旁的資訊卡：放在捲動區外面、對著視窗定位，才不會被切掉。預設在下面，放不下就放上面。
- * 滑鼠穿得過去，不會擋住要點的封面；按 Esc 可以關掉。內容和封面給螢幕閱讀器的文字重複，所以不念。
+ * 滑鼠穿得過去，不會擋住要點的封面；按 Esc 或點封面以外的地方可以關掉。
+ * 封面捲出捲動區時先藏起來。主要內容封面已經提供給螢幕閱讀器，所以不念。
  */
 function HoverCard({ anchor, onClose, children }: { anchor: HTMLElement; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -289,6 +318,9 @@ function HoverCard({ anchor, onClose, children }: { anchor: HTMLElement; onClose
       const card = ref.current;
       if (!card) return;
       const at = anchor.getBoundingClientRect();
+      const area = anchor.closest('ul')?.getBoundingClientRect();
+      const inArea = area !== undefined && at.bottom > area.top && at.top < area.bottom;
+      card.style.visibility = inArea && at.bottom > 0 && at.top < window.innerHeight ? 'visible' : 'hidden';
       const { width, height } = card.getBoundingClientRect();
       const [viewWidth, viewHeight] = [document.documentElement.clientWidth, window.innerHeight];
       const below = at.bottom + CARD_GAP;
@@ -309,8 +341,15 @@ function HoverCard({ anchor, onClose, children }: { anchor: HTMLElement; onClose
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const onDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Element && e.target.closest('[data-testid="cover-grid"] label'))) onClose();
+    };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDown);
+    };
   }, [onClose]);
   return (
     <div
@@ -371,22 +410,39 @@ function WorkInfo({ work, nowMs }: { work: PickerWork; nowMs: number }) {
   );
 }
 
-function LowestLine({ view: v, nowMs }: { view: WorkView; nowMs: number }) {
-  const best = v.lowest.best;
-  if (!v.snapshot || !best) return <>還沒有史低資料</>;
-  const state = lowestState(v.snapshot, v.lowest, v.log, nowMs);
+function LowestLine({ view, nowMs }: { view: WorkView; nowMs: number }) {
+  const best = view.lowest.best;
+  if (!best) return <>還沒有史低資料</>;
   return (
     <>
       史低 <Money yen={best.price} className="font-medium text-ink" />
       {best.source === 'own' && '（追蹤以來）'}
-      {state === 'above' && (
+      <LowestNote view={view} nowMs={nowMs} />
+    </>
+  );
+}
+
+/** 接在史低後面的「現價和史低比」，資訊卡與試算作品共用。特價已經截止時不比：現價可能已經變了。 */
+export function LowestNote({ view: v, nowMs }: { view: WorkView; nowMs: number }) {
+  const best = v.lowest.best;
+  if (!v.snapshot || !best) return null;
+  switch (lowestState(v.snapshot, v.lowest, v.log, nowMs)) {
+    case 'above':
+      return (
         <>
           ，現價高 <Money yen={v.snapshot.price - best.price} />
         </>
-      )}
-      {state === 'newLow' && <span className="font-medium text-sale">，現價比史低還低</span>}
-      {state === 'lowest' && <span className="font-medium text-sale">，現價就是史低</span>}
-      {state === 'ownLowest' && <span className="font-medium text-sale">，現價是追蹤以來最低</span>}
-    </>
-  );
+      );
+    case 'newLow':
+      return <span className="font-medium text-sale">，現價比史低還低</span>;
+    case 'lowest':
+      return <span className="font-medium text-sale">，現價就是史低</span>;
+    case 'ownLowest':
+      return <span className="font-medium text-sale">，現價是追蹤以來最低</span>;
+    case 'alone':
+      return <>，還沒有別的價格可以比</>;
+    case 'ended':
+    case 'unknown':
+      return null;
+  }
 }

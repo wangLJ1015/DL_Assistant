@@ -24,7 +24,7 @@ import { isOnSale } from '../../lib/rules';
 import { RECHECK_COOLDOWN_MS } from '../../lib/storage';
 import { usePlan, type PlanState, type PlanView } from './usePlan';
 import { toWorkView, useLookups, usePlannerData, type PlannerData, type WorkView } from './usePlannerData';
-import { WorkPicker } from './WorkPicker';
+import { LowestNote, WorkPicker } from './WorkPicker';
 
 const dateTime = (iso: string) => `${localDate(iso)} ${localMonthDayTime(iso).split(' ')[1]}`;
 /** 距離上次同步超過這麼久就提示先同步（§12.1）。 */
@@ -309,8 +309,6 @@ function PriceLine({ view, nowMs, loading, error }: { view: WorkView; nowMs: num
   const onSale = isOnSale(s, nowMs);
   const { best, dlwatcher, own } = view.lowest;
   const stale = nowMs - isoToMs(s.checkedAt) > PRICE_STALE_MS;
-  // 只有自己的紀錄時不說「就是史低」，沒有別的價格可以比時也不說最低（v0.31，和儀表板同一個判斷）
-  const atLowest = dlwatcher ? '現價就是史低' : view.comparable ? '現價是追蹤以來最低' : '還沒有別的價格可以比';
   return (
     <p className="text-xs text-ink-soft" data-testid="work-price">
       <Money yen={s.price} className={`text-sm font-bold ${onSale ? 'text-sale' : 'text-ink'}`} />
@@ -330,13 +328,7 @@ function PriceLine({ view, nowMs, loading, error }: { view: WorkView; nowMs: num
           <>
             史低 <Money yen={best.price} />
             {best.source === 'dlwatcher' ? '（DLWatcher）' : `（自 ${localDate(own!.since)} 開始追蹤以來）`}
-            {s.price > best.price ? (
-              <>
-                ，現價高 <Money yen={s.price - best.price} />
-              </>
-            ) : (
-              `，${atLowest}`
-            )}
+            <LowestNote view={view} nowMs={nowMs} />
           </>
         )}
         {dlwatcher?.divergent && '，DLWatcher 資料與自己的紀錄差異很大'}

@@ -1,6 +1,6 @@
 // F7、F15 清單的篩選與排序，以及「現價是不是史低」的判斷。
 import { describe, expect, it } from 'vitest';
-import { isAtLowest, lowestState, saleEnded } from '../src/lib/deals';
+import { isAtLowest, lowestState, saleClock, saleEnded } from '../src/lib/deals';
 import { summarizeLowest } from '../src/lib/history';
 import { defaultSettings, type HistoryRecord, type PriceLogEntry, type PriceSnapshot } from '../src/lib/models';
 import { applyWorkFilter, NO_FILTER, SORT_OPTIONS, sortWorks, toListedWork, type ListedWork } from '../src/lib/work-list';
@@ -152,5 +152,16 @@ describe('applyWorkFilter', () => {
   });
   it('lowest-only does not turn exact matches into similar ones', () => {
     expect(run({ query: '猫カフェ', lowestOnly: true })).toEqual({ ids: '', similar: false, unsortable: 0 });
+  });
+});
+
+describe('saleClock', () => {
+  const sale = { discountEnd: '2026-12-27T00:00:00.000Z' } as PriceSnapshot;
+  const end = Date.parse(sale.discountEnd!);
+  it('changes only when the sale ends', () => {
+    expect(saleClock(sale, end - 60_000)).toBe(saleClock(sale, end - 1));
+    expect(saleClock(sale, end)).toBe(end);
+    expect(saleClock(sale, end + 60_000)).toBe(end);
+    expect(saleClock(undefined, end)).toBe(0);
   });
 });

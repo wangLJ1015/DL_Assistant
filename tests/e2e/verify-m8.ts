@@ -410,12 +410,19 @@ async function main() {
     );
     await click(many, '[data-testid="add-cart"]');
     await until(many, DONE, 'plan for 15 of 17');
-    const blocked = await evaluate(cdp, many, `document.querySelector('[data-pick="${workId(46)}"]').disabled`);
+    const blocked = await evaluate(cdp, many, `document.querySelector('[data-pick="${workId(46)}"]').ariaDisabled === 'true'`);
+    // 選滿之後，沒選的還是移得到（看得到資訊），但按了不會選取
+    const reachable = await evaluate(
+      cdp,
+      many,
+      `(() => { const e = document.querySelector('[data-pick="${workId(46)}"]'); e.focus(); const ok = document.activeElement === e; e.click(); return ok && !e.checked; })()`,
+    );
     record(
       '最多 15 件：多的沒有加入並說明（F15）',
       (await outcome(many)).paid[0] === '¥1,500' &&
         (await text(many, '[data-testid="planner-error"]')).includes('有 2 件沒有加入') &&
-        blocked === true,
+        blocked === true &&
+        reachable === true,
       await text(many, '[data-testid="picked-count"]'),
     );
 

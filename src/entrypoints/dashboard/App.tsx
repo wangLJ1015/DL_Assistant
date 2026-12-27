@@ -35,7 +35,7 @@ import {
   summarizeLowest,
   type Trend,
 } from '../../lib/history';
-import { countPriced, endsSoon, findDeals, lowestState } from '../../lib/deals';
+import { countPriced, endsSoon, findDeals, lowestState, saleClock } from '../../lib/deals';
 import { extPageUrl, openTab } from '../../lib/nav';
 import { formatTwd, toTwd } from '../../lib/money';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
@@ -358,7 +358,7 @@ export function App() {
                       key={r.item.id}
                       r={r}
                       settings={data.settings}
-                      nowMs={nowMs}
+                      nowMs={saleClock(r.snap, nowMs)}
                       busy={busy.has(r.item.id)}
                       trend={selected === r.item.id ? trend : null}
                       onToggle={toggle}
@@ -476,6 +476,7 @@ function TrendPanel({ r, trend, settings }: { r: RowView; trend: Trend; settings
 interface RowProps {
   r: RowView;
   settings: Settings;
+  /** saleClock()：只用來判斷特價截止了沒有。 */
   nowMs: number;
   busy: boolean;
   /** 這一列展開時的走勢；沒有展開是 null。 */

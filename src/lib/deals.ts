@@ -70,7 +70,7 @@ export function hasOtherPrice(s: PriceSnapshot, log: readonly PriceLogEntry[]): 
 }
 
 /**
- * 現價和史低的關係。儀表板的「距史低」與「只看現價是史低」的篩選用同一個判斷，看到的和篩出來的才會一致。
+ * 現價和史低的關係。儀表板的「距史低」、「只看現價是史低」的篩選與試算頁用同一個判斷，看到的和篩出來的才會一致。
  * - newLow：比史低還低；lowest：和 DLWatcher 的史低同價；ownLowest：只有自己的紀錄，是追蹤以來最低
  * - alone：只有自己的紀錄，而且沒有別的價格可以比；above：比史低高
  * - ended：特價已經截止、還沒重新查價，手上的可能還是特價時的價格；unknown：沒有現價或史低
@@ -89,6 +89,15 @@ export const isAtLowest = (state: LowestState): boolean => state === 'newLow' ||
 /** 查價當時在特價，現在已經過了截止時間。截止日不可信的（discountEndStale，§5.5）不算：價格是剛查到的。 */
 export const saleEnded = (s: PriceSnapshot, nowMs: number): boolean =>
   s.isDiscount && !s.discountEndStale && s.discountEnd !== undefined && isoToMs(s.discountEnd) <= nowMs;
+
+/**
+ * 一件作品的特價標示只看「現在」在截止時間之前還是之後：截止前一律回傳 0，截止後回傳截止時間。
+ * 清單的每一列用這個當「現在」，時間往前走時就只有剛截止的那幾列要重畫。
+ */
+export function saleClock(s: PriceSnapshot | undefined, nowMs: number): number {
+  const end = s?.discountEnd === undefined ? Infinity : isoToMs(s.discountEnd);
+  return end <= nowMs ? end : 0;
+}
 
 export interface PricedCounts {
   /** 沒有暫停、而且有現價可以判斷的件數。 */

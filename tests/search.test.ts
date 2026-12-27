@@ -84,6 +84,26 @@ describe('searchWorks', () => {
     expect(searchWorks(works, '夜更かしラジオ')).toMatchObject({ found: [{ id: 'RJ01000002' }], similar: true });
   });
 
+  it.each([
+    ['小說', '小説家の隠れ家'],
+    ['隱', '小説家の隠れ家'],
+    ['惡魔 姬', '悪魔のお姫様'],
+    ['畫', '画集 脱出編'],
+    ['脫', '画集 脱出編'],
+    ['水著', '水着の夏'],
+    ['醫 說', '女医の説得'],
+  ])('traditional %s finds %s', (q, title) => {
+    const works = ['小説家の隠れ家', '悪魔のお姫様', '画集 脱出編', '水着の夏', '女医の説得'].map((t, i) => work(`RJ0100000${i}`, t));
+    expect(searchWorks(works, q)).toMatchObject({ found: [{ title }], similar: false });
+  });
+
+  it('a short number is an episode number, not part of a work id', () => {
+    const works = [work('RJ05000024', '催眠音声 1'), work('RJ05000012', '催眠音声 2')];
+    expect(searchWorks(works, '催眠 2').found.map((w) => w.title)).toEqual(['催眠音声 2']);
+    expect(searchWorks(works, '催眠音声 4').found).toEqual([]);
+    expect(searchWorks(works, '0024').found).toHaveLength(1);
+  });
+
   it.each(['犬', 'cat', 'xyz', '宇宙戦艦', 'RJ999'])('%s matches nothing', (q) => expect(search(q)).toEqual(exact()));
 
   it('short Latin keywords do not match scattered letters', () => {
@@ -94,6 +114,6 @@ describe('searchWorks', () => {
     const many = Array.from({ length: 1000 }, (_, i) => work(`RJ${String(i).padStart(8, '0')}`, 'あいうえお'.repeat(20)));
     const started = performance.now();
     searchWorks(many, 'かきくけこ'.repeat(20));
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(performance.now() - started).toBeLessThan(1500);
   });
 });

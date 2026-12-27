@@ -485,11 +485,16 @@ async function main() {
       cart === '13U' && tracked === 'R123456' && all === 'R123456U',
       `購物車 ${cart}、追蹤清單 ${tracked}、全部 ${all}`,
     );
-    const wrongPlanner = await sorted(page, EXPECTED);
-    // 沒追蹤的那件沒有任何資料，一律在最後（同樣沒有資料的維持購物車在前的順序）
-    const realWrong = wrongPlanner.filter((w) => {
-      const m = /^(\S+) (\S+)（應為 (\S+)）$/.exec(w);
-      return !m || m[2]!.replace('U', '') !== m[3];
+    // 沒追蹤的 U 沒有任何資料：一律在有資料的後面；同樣沒有資料的維持「全部」原本的順序（購物車在前）
+    const realWrong = await sorted(page, {
+      'added-desc': 'R123456U',
+      'added-asc': '654321RU',
+      'price-desc': '62R134U5',
+      'price-asc': '431R26U5',
+      'discount-desc': '41R263U5',
+      'discount-asc': '362R14U5',
+      'released-desc': '6123RU45',
+      'released-asc': 'R3216U45',
     });
     await setValue(page, ORDER, 'added-desc');
     const wrongPick = await search(
@@ -508,6 +513,77 @@ async function main() {
       '試算頁的搜尋、「只看史低」與排序和儀表板相同，也能用在購物車',
       realWrong.length === 0 && wrongPick.length === 0 && pickLowest === '13' && cartLowest === '13' && cartByPrice === '13U',
       [...realWrong, ...wrongPick].join('；') || `史低 ${pickLowest}；購物車依價格 ${cartByPrice}`,
+    );
+
+    // ---- 篩選放寬後，資訊卡不會自己跑出來 ----
+    await source('all');
+    await setValue(page, ORDER, 'added-desc');
+    await moveTo(page, coverOf(workId(4)));
+    await until(page, `document.querySelector('${INFO}')`, 'card before filtering', 3000);
+    await setValue(page, QUERY, 'ラジオ');
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }, page);
+    await setValue(page, QUERY, '');
+    await sleep(300);
+    record('滑鼠停著的封面被篩掉，之後清空搜尋時資訊卡不會殘留', (await listed(page)).includes('4') && (await count(page, INFO)) === 0);
+
+    // ---- 觸控：點一下選取並顯示，點別的地方關掉 ----
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }, page);
+    const tap = async (p: { x: number; y: number }) => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }, page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, page);
+      await sleep(400);
+    };
+    const isPicked = () => evaluate(cdp, page, `document.querySelector('[data-pick="${workId(2)}"]').checked`) as Promise<boolean>;
+    const before = await isPicked();
+    await tap(await centerOf(page, coverOf(workId(2))));
+    const touchCard = await text(page, INFO);
+    const after = await isPicked();
+    await tap({ x: 5, y: 5 });
+    const touchClosed = (await count(page, INFO)) === 0;
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false }, page);
+    record(
+      '觸控點封面就選取並顯示資訊，點別的地方關掉',
+      !before && after && touchCard.includes(FAKES[1]!.title) && touchClosed,
+      `選取 ${before}→${after}；${touchCard.slice(0, 30)}；關掉=${touchClosed}`,
+    );
+
+    // ---- 用編號加入時清掉篩選，才看得到那一件 ----
+    await setValue(page, QUERY, 'ラジオ');
+    await setValue(page, '[data-testid="pick-manual"] input', 'RJ05000088');
+    await clickOn(page, '[data-testid="add-manual"]');
+    const manualShown = await until(page, `document.querySelector('[data-pick="RJ05000088"]')?.checked`, 'manual work', 5000);
+    record('有搜尋條件時用編號加入，封面區看得到那一件', manualShown && (await listed(page)) === 'R123456U88', await listed(page));
+
+    // ---- 特價截止、還沒重新查價：三個地方說法一致 ----
+    await setLocal(popup, {
+      snapshots: FAKES.flatMap((f, i) =>
+        f.price === undefined ? [] : [{ ...snapshotOf(f, i), ...(i === 0 ? { discountEnd: at(-HOUR / 2) } : {}) }],
+      ),
+    });
+    await evaluate(cdp, page, `(() => { const e = document.querySelector('[data-pick="${workId(1)}"]'); if (!e.checked) e.click(); })()`);
+    await until(page, `document.querySelector('[data-testid="sale-ended"]')`, 'sale ended', 5000);
+    await moveTo(page, coverOf(workId(1)));
+    await until(page, `document.querySelector('${INFO}')?.textContent.includes('特價已截止')`, 'ended card', 3000);
+    const endedTexts = [
+      (await evaluate(
+        cdp,
+        page,
+        `document.querySelector('[data-testid="sale-ended"]').closest('li').querySelector('[data-testid="work-lowest"]').textContent`,
+      )) as string,
+      await text(page, INFO),
+      (await evaluate(cdp, page, `document.querySelector('${coverOf(workId(1))} .sr-only:not(input)').textContent`)) as string,
+    ];
+    const endedRow = await text(dash, `tr[data-work-id="${workId(1)}"]`);
+    record(
+      '特價截止、還沒重新查價時，試算作品、資訊卡、螢幕閱讀器的文字與儀表板都不說現價最低',
+      [...endedTexts, endedRow].every((t) => t !== '' && !/最低|就是史低|同價/.test(t)),
+      endedTexts.join(' | '),
+    );
+    const spoken = (await evaluate(cdp, page, `document.querySelector('${coverOf(workId(2))} .sr-only:not(input)').textContent`)) as string;
+    record(
+      '螢幕閱讀器聽得到名稱、價格、折扣與史低',
+      [FAKES[1]!.title, '¥1,760', '20% OFF', '史低', '現價高'].every((t) => spoken.includes(t)),
+      spoken,
     );
 
     // ---- 8. 1,000 件（追蹤上限）時還是順 ----
@@ -540,16 +616,34 @@ async function main() {
         })()`,
       ) as Promise<{ hover: number; card: boolean; search: number; found: number; clear: number; sort: number }>;
     const cost = await measure(page);
+    // 鍵盤焦點在封面上時捲動封面區：封面捲出去，資訊卡就藏起來（滑鼠先移開，不然會換成滑鼠下的那張）
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }, page);
+    await evaluate(cdp, page, `document.querySelector('${ORDER}').focus()`);
+    await key(page, 'Tab', 9);
+    await until(page, `document.querySelector('${INFO}')`, 'card by keyboard', 3000);
+    const cardVisible = () => evaluate(cdp, page, `getComputedStyle(document.querySelector('${INFO}')).visibility`) as Promise<string>;
+    const scrollGrid = (top: number) => evaluate(cdp, page, `document.querySelector('[data-testid="cover-grid"]').scrollTop = ${top}`);
+    const seen = [await cardVisible()];
+    for (const top of [1500, 0]) {
+      await scrollGrid(top);
+      await sleep(300);
+      seen.push(await cardVisible());
+    }
+    record('用鍵盤看資訊時捲動封面區，封面捲出去資訊卡就藏起來，捲回來再出現', seen.join() === 'visible,hidden,visible', seen.join(' → '));
     await cdp.send('Page.bringToFront', {}, dash);
     await until(dash, `document.querySelectorAll('tbody tr[data-work-id]').length >= 1000`, '1000 rows', 20_000);
     await sleep(500);
     const dashCost = await measure(dash);
     record(
-      '追蹤 1,000 件（上限）時，資訊卡、搜尋與排序沒有明顯變慢（毫秒）',
+      '追蹤 1,000 件（上限）：試算頁搜尋與排序 0.6 秒內、清除 1.2 秒內；儀表板 1.5 秒內、清除 3 秒內',
       cost.card &&
-        cost.hover < 300 &&
-        [cost, dashCost].every((c) => c.found > 100 && c.found < 200 && Math.max(c.search, c.sort) < 1500 && c.clear < 4000),
-      `試算頁 ${JSON.stringify(cost)}；儀表板 ${JSON.stringify(dashCost)}`,
+        cost.hover < 200 &&
+        Math.max(cost.search, cost.sort) < 600 &&
+        cost.clear < 1200 &&
+        Math.max(dashCost.search, dashCost.sort) < 1500 &&
+        dashCost.clear < 3000 &&
+        [cost, dashCost].every((c) => c.found > 100 && c.found < 200),
+      `毫秒：試算頁 ${JSON.stringify(cost)}；儀表板 ${JSON.stringify(dashCost)}`,
     );
 
     // ---- 9. 視窗變窄 ----
