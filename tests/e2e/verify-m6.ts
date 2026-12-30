@@ -38,15 +38,39 @@ const workUrl = (id: string, site = 'home', kind = 'work') => `https://www.dlsit
 
 // 每一頁都放 DOM clobbering 的陷阱（同 verify-m2）
 const CLOBBER = `<form id="browser"><input name="runtime"></form><form id="chrome"><input name="runtime"></form>`;
+// 結構與排列照 2026-12-31 實測：電腦版的價格區塊是 display: contents，靠 order 排列；手機版的價格區塊在橫向排列的一層裡。
+const PAGE_STYLE =
+  `<style>#side{display:flex;flex-direction:column;gap:10px;width:186px}#side>.c-purchaseBox__main{display:contents}` +
+  `.c-purchaseBox__priceInfo{order:4;height:60px}#side>#cart{order:5}` +
+  `.c-purchaseBox{display:flex;flex-direction:column;width:392px}.c-purchaseBox__inner{display:flex}.c-purchaseBox__sub{width:270px;height:60px}</style>`;
+const PRICE = `<div class="c-purchaseBox__main"><div class="c-purchaseBox__priceInfo">¥1,386</div></div>`;
+const CART = `<div id="cart"><button class="btn_cart" data-ga4-ref="cart_add">カートに入れる</button></div>`;
+/**
+ * 模擬 Vue 3 的 hydration（頁面 load 之後 1.5 秒才做，比徽章晚）：照順序比對子節點，標籤相同就沿用、把內容畫進去，
+ * 標籤不同就換掉，多出來的移除。v0.38 以前的徽章在這裡會被當成購買區，按鈕畫進徽章裡而看不見。
+ */
+const HYDRATE =
+  `<script>addEventListener('load', () => setTimeout(() => { for (const [sel, last] of [['#side', 'cart'], ['.c-purchaseBox__inner', 'sub'], ['.c-purchaseBox', 'cart']]) {` +
+  `const p = document.querySelector(sel); if (!p) continue; let n = p.firstElementChild.nextElementSibling;` +
+  `if (!n || n.tagName !== 'DIV') { const d = document.createElement('div'); n ? n.replaceWith(d) : p.append(d); n = d; }` +
+  `if (!n.firstElementChild) n.innerHTML = '<button class="btn_' + last + '">' + last + '</button>';` +
+  `while (n.nextElementSibling) n.nextElementSibling.remove(); } window.__hydrated = true; }, 1500));</script>`;
+const hydratePage = (touch: boolean) =>
+  `<!doctype html><meta charset="utf-8"><title>fake hydrate</title>${PAGE_STYLE}<body style="margin:20px">${CLOBBER}${HYDRATE}` +
+  (touch
+    ? `<div class="c-purchaseBox"><div class="c-purchaseBox__inner">${PRICE}<div class="c-purchaseBox__sub"><button class="btn_sub">sub</button></div></div>${CART}</div>`
+    : `<div class="c-purchaseSide__main" id="side">${PRICE}${CART}</div>`);
+/** 徽章在頁面上的宿主元素（電腦版假頁面）。 */
+const HOST = `document.querySelector('#side > span')`;
 // 側欄寬度照實測（約 186px）。頁面腳本記下 load 與徽章出現的時間。
 const workPage = (withPrice: boolean) =>
-  `<!doctype html><meta charset="utf-8"><title>fake work</title><body style="margin:20px">${CLOBBER}` +
+  `<!doctype html><meta charset="utf-8"><title>fake work</title>${PAGE_STYLE}<body style="margin:20px">${CLOBBER}` +
   `<script>window.__t = {}; addEventListener('load', () => { __t.load = performance.now(); });` +
   `document.addEventListener('DOMContentLoaded', () => { const b = document.querySelector('.c-purchaseBox__main'); if (!b) return;` +
-  `new MutationObserver(() => { const n = b.nextElementSibling; if (n && n.id !== 'cart') __t.badge ??= performance.now(); }).observe(b.parentElement, { childList: true }); });</script>` +
-  `<div class="c-purchaseSide__main" id="side" style="width:186px">` +
-  (withPrice ? `<div class="c-purchaseBox__main" style="height:60px">¥1,386</div>` : '') +
-  `<div id="cart"><button class="btn_cart" data-ga4-ref="cart_add">カートに入れる</button></div></div>`;
+  `new MutationObserver(() => { if (document.querySelector('#side > span')) __t.badge ??= performance.now(); }).observe(b.parentElement, { childList: true }); });</script>` +
+  `<div class="c-purchaseSide__main" id="side">` +
+  (withPrice ? PRICE : '') +
+  `${CART}</div>`;
 
 interface DomNode {
   nodeId: number;
@@ -142,7 +166,8 @@ async function main() {
       if (u.host === 'www.dlsite.com' && page) {
         // books 分站：模擬頁面有嚴格的 CSP（不允許任何 inline style）
         const csp = page[1] === 'books' ? [{ name: 'Content-Security-Policy', value: "style-src 'self'" }] : [];
-        reply(200, 'text/html; charset=utf-8', workPage(page[2] === 'work'), csp);
+        const hydrate = u.searchParams.get('hydrate');
+        reply(200, 'text/html; charset=utf-8', hydrate ? hydratePage(hydrate === 'touch') : workPage(page[2] === 'work'), csp);
         return;
       }
       if (u.pathname === '/favicon.ico') {
@@ -270,6 +295,7 @@ async function main() {
     };
     const shot = async (s: string, name: string) => {
       if (!process.env.M6_SCREENSHOT) return;
+      await cdp.send('Page.bringToFront', {}, s); // 背景分頁不會畫出畫面，截圖會一直等
       const r = (await cdp.send(
         'Page.captureScreenshot',
         { format: 'png', clip: { x: 0, y: 0, width: 440, height: 520, scale: 2 } },
@@ -345,11 +371,11 @@ async function main() {
     const seen = (await evaluate(
       cdp,
       u1,
-      `(() => { const h = document.querySelector('.c-purchaseBox__main').nextElementSibling; return { tag: h.tagName, attrs: h.attributes.length, shadow: h.shadowRoot, html: h.outerHTML }; })()`,
+      `(() => { const h = ${HOST}; return { tag: h.tagName, attrs: h.attributes.length, shadow: h.shadowRoot, html: h.outerHTML }; })()`,
     )) as { tag: string; attrs: number; shadow: unknown; html: string };
     record(
-      '頁面腳本只看得到一個沒有屬性的 <div>，讀不到 shadow root（§3.2.5）',
-      seen.shadow === null && seen.attrs === 0 && seen.html === '<div></div>',
+      '頁面腳本只看得到一個沒有屬性的 <span>，讀不到 shadow root（§3.2.5）',
+      seen.shadow === null && seen.attrs === 0 && seen.html === '<span></span>',
       JSON.stringify(seen),
     );
     // 即使拿得到按鈕，偽造的點擊也沒有作用
@@ -358,7 +384,7 @@ async function main() {
       other!.buttons[0]!.node,
       `function () { this.click(); this.dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true })); }`,
     );
-    await evaluate(cdp, u1, `document.querySelector('.c-purchaseBox__main').nextElementSibling.click(); true`);
+    await evaluate(cdp, u1, `${HOST}.click(); true`);
     await sleep(800);
     record(
       '偽造的點擊（isTrusted: false）不會查詢（§3.2.4）',
@@ -464,9 +490,40 @@ async function main() {
     const fights = (await evaluate(
       cdp,
       t2,
-      `(async () => { let n = 0; for (let i = 0; i < 60; i++) { const h = document.querySelector('.c-purchaseBox__main').nextElementSibling; if (h) { n++; h.remove(); } await new Promise((r) => setTimeout(r, 20)); } return n; })()`,
+      `(async () => { let n = 0; for (let i = 0; i < 60; i++) { const h = ${HOST}; if (h) { n++; h.remove(); } await new Promise((r) => setTimeout(r, 20)); } return n; })()`,
     )) as number;
     record('頁面一直移除徽章時最多補回 10 次就停手', fights > 1 && fights <= 11, `補回 ${fights} 次`);
+
+    // ---- 6b. 頁面比徽章晚完成 hydration：購買按鈕不能被徽章蓋住（v0.39）----
+    for (const kind of ['pc', 'touch']) {
+      const h = await openTab(`${workUrl(UNTRACKED[6]!)}?hydrate=${kind}`);
+      const early = await waitBadge(h);
+      const earlyFirst = (await evaluate(cdp, h, `window.__hydrated !== true`)) as boolean;
+      await waitFor(h, `window.__hydrated === true`);
+      const late = await waitBadge(h);
+      const rect = (sel: string) =>
+        evaluate(
+          cdp,
+          h,
+          `(() => { const e = document.querySelector('${sel}'); if (!e) return null; const r = e.getBoundingClientRect(); return { y: r.y, h: r.height }; })()`,
+        ) as Promise<{
+          y: number;
+          h: number;
+        } | null>;
+      const cart = await rect('.btn_cart');
+      const price = await rect('.c-purchaseBox__priceInfo');
+      const sub = kind === 'touch' ? await rect('.btn_sub') : cart;
+      const b = late ? await box(h, late.frame) : undefined;
+      const placed =
+        !!b && !!cart && !!price && b.y >= price.y + price.h && (kind === 'pc' ? b.y + b.h <= cart.y : b.y >= cart.y + cart.h && b.w > 300);
+      record(
+        `${kind === 'pc' ? '電腦版' : '手機版'}：hydration 比徽章晚時，購買按鈕看得見、徽章還在，位置在${kind === 'pc' ? '價格與按鈕之間' : '按鈕下方'}（§3.2.5）`,
+        !!early && earlyFirst && !!cart?.h && !!sub?.h && placed && (await readBadges(h)).length === 1,
+        JSON.stringify({ earlyFirst, price, cart, sub, badge: b }),
+      );
+      await shot(h, `hydrate-${kind}`);
+      await closeTab(h);
+    }
 
     // ---- 7. 沒有價格區塊的預告頁 ----
     const announce = await openTab(workUrl(UNTRACKED[1]!, 'home', 'announce'));

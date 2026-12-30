@@ -28,9 +28,11 @@ export const CART_ITEM_ID_ATTR = 'data-product-id';
 
 /**
  * 作品頁的價格區塊（2026-12-22 實測，電腦版與 `*-touch` 手機版都各有一個；預告頁 `/announce/` 沒有）。
- * 徽章插在它的後面（§3.2.5）。
+ * 徽章放在它的外層最後面（§3.2.5）：電腦版是父層 `.c-purchaseSide__main`（直向排列）；
+ * 手機版的父層是橫向排列，徽章會擠到價格，所以放到再外面的 `.c-purchaseBox`（2026-12-31 實測）。
  */
 export const PRICE_BLOCK_SELECTOR = '.c-purchaseBox__main';
+export const TOUCH_PURCHASE_BOX_SELECTOR = '.c-purchaseBox';
 
 /** 購物車頁：`/<分站>/cart` 或 `/<分站>/cart/`（各分站共用同一個購物車）。 */
 const CART_PAGE_PATH_RE = /^\/[a-z]+(?:-[a-z]+){0,2}\/cart\/?$/;

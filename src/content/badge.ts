@@ -4,7 +4,7 @@
 import { BADGE_STYLE } from '../lib/badge-style';
 import { localDate } from '../lib/dates';
 import type { BadgeInfoReply, BadgeLowest, ContentMessage, LookupReply } from '../lib/messages';
-import { PRICE_BLOCK_SELECTOR } from '../lib/selectors';
+import { PRICE_BLOCK_SELECTOR, TOUCH_PURCHASE_BOX_SELECTOR } from '../lib/selectors';
 import { HISTORY_NOTE_TEXT, LOST_CONNECTION_TEXT, lookupErrorText, lowestSourceText, period, yen } from './badge-text';
 import { domReady, pageLoaded, waitForElement } from './dom';
 import { SPARK_HEIGHT, SPARK_WIDTH, sparkPath } from './spark';
@@ -15,7 +15,7 @@ type ShownInfo = Exclude<BadgeInfoReply, { hidden: true }>;
 
 /** 價格區塊最多等多久才出現。發售預告頁沒有價格區塊，不顯示徽章。 */
 const PRICE_BLOCK_WAIT_MS = 10_000;
-/** DLsite 是 Vue（Nuxt）頁面：hydration 之前插入的元素會被當成不一致而移除，所以等 load 才插入，最多等這麼久。 */
+/** DLsite 是 Vue（Nuxt）頁面：等 load 才插入，最多等這麼久。hydration 可能更晚才完成，所以插入的位置也要安全（見 attach）。 */
 const LOAD_WAIT_MS = 5000;
 /** 頁面重新渲染把徽章移除時補回去的次數上限（頁面腳本刻意一直移除時不和它搶）。 */
 const MAX_REATTACH = 10;
@@ -205,11 +205,17 @@ function untrackedBadge(id: string, send: Send): HTMLDivElement {
   return frame;
 }
 
-/** 插在價格區塊後面。頁面的價格區塊不在 body 裡（被改寫）時不插入。 */
+/**
+ * 放在價格區塊外層的**最後面**：電腦版靠樣式的 `order` 排在價格下方（badge-style.ts），手機版在購買按鈕下方。
+ * 頁面的價格區塊不在 body 裡（被改寫）時不插入。
+ * 不能插在價格與購買按鈕之間：Vue 接管伺服器產生的 HTML（hydration）時照順序比對節點，會把徽章當成購買區，
+ * 按鈕全部畫進徽章裡、被 shadow root 蓋住而看不見（v0.39）。放最後面最多是徽章被當成多餘的節點移除，再補回去就好。
+ */
 function attach(host: HTMLElement): boolean {
   const block = document.querySelector(PRICE_BLOCK_SELECTOR);
-  if (!block?.parentElement || block === document.body || !document.body.contains(block)) return false;
-  block.after(host);
+  const box = block?.closest(TOUCH_PURCHASE_BOX_SELECTOR) ?? block?.parentElement;
+  if (!box || block === document.body || !document.body.contains(box)) return false;
+  box.append(host);
   return true;
 }
 
@@ -222,8 +228,8 @@ export async function startBadge(id: string, send: Send): Promise<void> {
   await pageLoaded(LOAD_WAIT_MS);
   if (!(await waitForElement(PRICE_BLOCK_SELECTOR, PRICE_BLOCK_WAIT_MS))) return;
 
-  // 宿主元素不加任何 id 或 class（§3.2.5）
-  const host = document.createElement('div');
+  // 宿主元素不加任何 id 或 class（§3.2.5）。用 <span> 而不是 <div>：Vue 只會沿用標籤相同的節點，購買區是 <div>（v0.39）
+  const host = document.createElement('span');
   const root = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style');
   style.textContent = BADGE_STYLE;
