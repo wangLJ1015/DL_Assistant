@@ -1,7 +1,8 @@
 // 注入 DLsite 作品頁的徽章樣式（§3.2.5）：單一常數，放進 closed shadow root 的 <style>。
-// 不能含外部資源（check-manifest 會掃描）。.frame 的高度固定：有沒有追蹤，外框大小都一樣。
+// 不能含外部資源（check-manifest 會掃描）。order: 4 和 DLsite 的價格相同（購買按鈕是 5），徽章才會排在價格與按鈕之間。
+// .frame 的高度固定：有沒有追蹤，外框大小都一樣。
 export const BADGE_STYLE = `
-:host { all: initial; display: block; width: 100%; }
+:host { all: initial; display: block; width: 100%; order: 4; }
 * { box-sizing: border-box; }
 .frame {
   width: 100%; height: 104px; margin: 8px 0; padding: 7px 8px; overflow: hidden;

@@ -4,7 +4,7 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 
 **先讀這份，再依任務只讀規格裡相關的章節。** SPEC.md 加上 `docs/` 很長，不要整份讀，用 `grep -n "§4.1\|### 4.1"` 之類的方式找到章節再讀那一段。
 
-## 1. 目前狀態（2026-12-27）
+## 1. 目前狀態（2026-12-31）
 
 | 里程碑 | 狀態 |
 |---|---|
@@ -13,13 +13,13 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | M3 史低（DLWatcher、IndexedDB 歷史、自己的 priceLog、查價佇列與退避、`check` alarm 定時查價） | ✅ 完成，依審查修正（v0.14），PR #1 已合併 |
 | M4 通知（規則引擎、去重、一批一次寫入再通知、DLWatcher 自動暫停通知、`setPaused`／`setTarget`） | ✅ 完成，依審查修正（v0.16），PR #2 已合併 |
 | M5 儀表板（表格、走勢圖、等待建議、最近的通知、`dashboard.html?n=` 篩選、列內管理） | ✅ 完成，依審查修正（v0.18），PR #3 已合併；走勢圖用 Chart.js |
-| M6 作品頁徽章與臨時查詢（徽章、「查史低」、popup 查詢、右鍵選單與 `lookup.html`） | ✅ 完成，依審查修正（v0.20），PR #4 已合併 |
+| M6 作品頁徽章與臨時查詢（徽章、「查史低」、popup 查詢、右鍵選單與 `lookup.html`） | ✅ 完成，依審查修正（v0.20），PR #4 已合併；徽章位置修正（v0.39） |
 | M7 優惠券同步（content script 呼叫優惠券 API、同步鎖、立即同步、到期提醒、儀表板的券清單） | ✅ 完成，依審查修正（v0.25），PR #5 已合併；還沒有用登入的帳號核對 |
 | M8 購買試算（分單＋用券最佳化、`planner.html`、比較表、「留著不用」） | ✅ 完成，依審查修正（v0.27），PR #6 已合併；還沒有用真的券、真的購物車金額核對 |
 | M9 匯出、台幣參考價（v0.34 起改成金額以台幣為主）、popup 的優惠摘要與最近的通知 | ✅ 完成，依審查修正（v0.31），PR #7 已合併 |
 | M10 設定頁 `options.html`（查價週期、通知開關、不顯示作品名稱、隱私說明） | ✅ 完成，依審查修正（v0.33），PR #8 已合併 |
 | M11 儀表板的外觀（版面、摘要數字、淺色／深色／跟隨系統） | ✅ 完成，依審查修正（v0.36），PR #10 已合併 |
-| M12 清單的搜尋、篩選、排序與試算頁的封面圖、深淺色 | ✅ 完成，依審查修正（v0.38） |
+| M12 清單的搜尋、篩選、排序與試算頁的封面圖、深淺色 | ✅ 完成，依審查修正（v0.38），PR #12 已合併 |
 
 v1 的里程碑到 M9 為止，M10 補上規格有寫、但一直沒有介面的設定，M11、M12 是使用者要求的儀表板與試算頁改進；之後是 SPEC.md §9 的「第二階段（選做）」，要做哪一項由使用者決定。
 
@@ -132,7 +132,7 @@ node tests/e2e/check-context-menu.ts                           # 原生右鍵選
 - **WXT 的 `public/` 在專案根目錄**（不是 `src/public`）：圖示在 `public/icon/`。新增檔案後要 `wxt prepare`，`browser.runtime.getURL()` 的型別才認得。
 - **通知**：每批一次 `storage.local.set`（`snapshots`、`ruleState`、`notified`、`recentNotifications` 一起），priceLog 一個 transaction，寫完才 `notifications.create`（§4.2）。查不到時規則狀態維持上次的結果（§6.1 第 4 步，v0.15）。
 - **DLsite 實測過的結構**（2026-11-23，未登入）：作品頁的加入購物車是 `button.btn_cart[data-ga4-ref="cart_add"]`（送 `POST /api/cart/<分站>/add`）；列表頁是 `a.btn_cart[href="/<分站>/cart/=/product_id/<ID>.html"]`；購物車頁 `/<分站>/cart/` 各分站共用，作品在 `ul.cart_list > li.cart_list_item[data-product-id]`。都集中在 `src/lib/selectors.ts`。
-- **作品頁是 Vue（Nuxt）**（2026-12-22 實測）：價格區塊是 `.c-purchaseBox__main`，側欄只有約 186px 寬。徽章等 `load` 之後才插入，太早插入可能被 hydration 移除。第一次打開會跳出語言選擇視窗（`.c-overlay--localeSuggest`）蓋住整頁，自動化點擊前要先移掉。
+- **作品頁是 Vue（Nuxt）**（2026-12-22 實測）：價格區塊是 `.c-purchaseBox__main`，側欄只有約 186px 寬。徽章等 `load` 之後才插入，但 hydration 可能更晚完成：**不要把自己的元素插在頁面既有元素之間**，Vue 會沿用標籤相同的節點，v0.38 以前因此讓購買按鈕消失。只能放在外層最後面（security.md §3.2.5）。第一次打開會跳出語言選擇視窗（`.c-overlay--localeSuggest`）蓋住整頁，自動化點擊前要先移掉。
 
 ## 7. 檔案地圖
 
@@ -177,7 +177,7 @@ tests/e2e/                          CDP 實機驗證腳本
 
 - `minimum_chrome_version` 是 120，但 `setAccessLevel` 只在 Chrome 157、158 實測過（2026-11-24 `verify:chrome` 在 158 通過）。使用者用的是自動更新的最新版 Chrome（目前 158），曾考慮把下限改成 157，還沒決定。
 - M2 沒在真的 DLsite（尤其登入狀態）上端到端測過；登入後才出現的帳號頁路徑、按「購入手続きへ」之後的付款頁網址還沒確認。
-- 徽章沒有在登入狀態、也沒有在手機版（`-touch`）頁面上實際看過；真正的 popup 視窗沒有測過（只測過開在分頁裡的 `popup.html`）。
+- 徽章沒有在登入狀態的頁面上實際看過（未登入的電腦版與手機版在 v0.39 看過）；真正的 popup 視窗沒有測過（只測過開在分頁裡的 `popup.html`）。
 - `limited_usage_count` 是已用次數還是剩餘次數還沒確認（planner.md §10.2 i），不能直接拿 `count >= limit` 當成用完。目前有次數上限的券照樣提醒、只寫出數字（v0.25，使用者決定）；使用者拿到這種券、比對用一次前後的數字之後，再改成用完就不提醒。
 - M7 的優惠券同步沒有用登入的帳號測過：要請使用者在自己的 Chrome 載入擴充功能，核對儀表板的券和「マイページ → クーポン管理」是否一致（verification.md「優惠券 API」）。不要為了核對去要使用者的登入資料，也不要打開 `/home/mypage/coupon`。
 - 購買試算的規則（planner.md §10.2）都還是預設值，沒有和 DLsite 購物車的金額比對過。最值得先確認的是 a（超過單價上限是不是整件不適用）、p（單價上限是不是只限同人作品）、b（沒寫清楚的券能不能用在特價中的作品）、h（整筆折抵券的門檻）。點數的算法也沒有核對過。
