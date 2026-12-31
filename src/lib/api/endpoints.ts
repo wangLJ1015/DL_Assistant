@@ -1,10 +1,11 @@
 // §3.4 對外請求的唯一出口。整個專案只有這個檔案可以呼叫 fetch（ESLint 強制）。
 import { isWorkId } from '../ids';
 
-export type EndpointKey = 'productInfo' | 'couponList' | 'dlwatcher';
+export type EndpointKey = 'productInfo' | 'productDetail' | 'couponList' | 'dlwatcher';
 
 export interface EndpointParams {
   productInfo: { ids: readonly string[] };
+  productDetail: { id: string };
   couponList: Record<string, never>;
   dlwatcher: { id: string };
 }
@@ -38,6 +39,15 @@ const ENDPOINTS: Readonly<Record<EndpointKey, EndpointDef>> = Object.freeze({
     init: { method: 'GET', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' },
     callerEnv: 'serviceWorker',
     maxBytes: 5 * MB,
+  },
+  // 作品資料 API：只用來讀合購活動的內容（§5.1，v0.42）
+  productDetail: {
+    origin: 'https://www.dlsite.com',
+    path: '/maniax/api/=/product.json',
+    params: ['workno'],
+    init: { method: 'GET', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' },
+    callerEnv: 'serviceWorker',
+    maxBytes: 1 * MB,
   },
   couponList: {
     origin: 'https://www.dlsite.com',
@@ -122,6 +132,10 @@ function buildUrl<K extends EndpointKey>(key: K, params: EndpointParams[K]): str
       const qs = new URLSearchParams({ product_id: ids.join(','), cdn_cache_min: '1' });
       return `${def.origin}${def.path as string}?${qs.toString()}`;
     }
+    case 'productDetail': {
+      const { id } = params as EndpointParams['productDetail'];
+      return `${def.origin}${def.path as string}?${new URLSearchParams({ workno: id }).toString()}`;
+    }
     case 'couponList':
       return `${def.origin}${def.path as string}`;
     case 'dlwatcher': {
@@ -165,6 +179,7 @@ export function assertAllowed(key: EndpointKey, rawUrl: string): URL {
     if (!ids.every(isWorkId)) throw new Error('assertAllowed: invalid product_id');
     if (new Set(ids).size !== ids.length) throw new Error('assertAllowed: duplicated product_id');
   }
+  if (key === 'productDetail' && !isWorkId(url.searchParams.get('workno') ?? '')) throw new Error('assertAllowed: invalid workno');
   return url;
 }
 

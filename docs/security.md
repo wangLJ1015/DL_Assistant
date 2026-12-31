@@ -40,7 +40,7 @@ DLsite 頁面是已登入的狀態，DLWatcher 是第三方網站，優惠券說
   - 測試加入 `"__proto__"`、`"constructor"`、`"prototype"` 三種 key。
 - **逐筆驗證**：先驗證最外層是陣列（或物件），再對每一筆 `safeParse`。成功的保留，失敗的記下編號與原因（「哪個欄位不符」），只讓那一筆失敗。商品 API 一次 100 件，其中 1 件怪異只影響那一件；優惠券有 1 張解析失敗，popup 顯示「有 N 張券無法解析」。
 - 不認得的 `condition_type`、`discount_type`：保留這張券供顯示，但標記 `plannerUsable: false`，試算不用它，畫面上說明原因。
-- **回應大小上限**：DLWatcher 2 MB、DLsite 商品 API 5 MB、優惠券 API 1 MB。超過就中止讀取並當作失敗。
+- **回應大小上限**：DLWatcher 2 MB、DLsite 商品 API 5 MB、作品資料 API 1 MB、優惠券 API 1 MB。超過就中止讀取並當作失敗。
 
 #### 3.2.4 訊息與事件
 DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runtime`，但能產生假的點擊、改寫 DOM，讓 content script 讀到假資料。
@@ -161,16 +161,18 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 | 代號 | 網址 | `credentials` | `redirect` | 可呼叫的地方 |
 |---|---|---|---|---|
 | `productInfo` | `https://www.dlsite.com/maniax/product/info/ajax`（參數只有 `product_id`、`cdn_cache_min`） | `omit` | `error` | **只有** background |
+| `productDetail`（v0.42） | `https://www.dlsite.com/maniax/api/=/product.json`（參數只有 `workno`） | `omit` | `error` | **只有** background |
 | `couponList` | `https://www.dlsite.com/home/mypage/coupon/list/ajax`（沒有參數） | `same-origin` | `manual` | **只有** content script |
 | `dlwatcher` | `https://dlwatcher.com/product/{id}.json` | `omit` | `error` | **只有** background |
 
   - `dlwatcher` 的路徑用 `^/product/(RJ|RE|BJ|VJ)(\d{6}|\d{8})\.json$` 整段比對。
-  - `productInfo`、`dlwatcher` 加上 `referrerPolicy: 'no-referrer'`；`couponList` 維持瀏覽器預設，和頁面自己發的請求一致。
+  - `productInfo`、`productDetail`、`dlwatcher` 加上 `referrerPolicy: 'no-referrer'`；`couponList` 維持瀏覽器預設，和頁面自己發的請求一致。
   - `couponList`、`dlwatcher` 加上 `cache: 'no-store'`（DLWatcher 的快取（23 小時內不重複請求，§3.1）由我們自己管）。
+  - `productDetail` 只用來讀合購活動的內容（SPEC.md §5.1）。它不會轉址；真的轉址時請求直接失敗，當作連不上。活動代號是外部字串，不放進任何網址，只拿來和回應比對；限制 1～100 字，存進 `Map`，不當物件的 key。
   - `couponList` 加上 `mode: 'same-origin'`：萬一 content script 跑在別的來源（例如 `matches` 寫錯），請求會直接失敗，不會變成跨來源請求。從擴充功能頁面或 background 呼叫時來源是 `chrome-extension://`，`same-origin` 也不會帶 DLsite 的 cookie。
-  - `productInfo`、`dlwatcher` 的 `credentials: 'omit'` 是必要的：有 host permission 的擴充功能請求，可能被當成同站而帶上 DLsite 的登入 cookie。
-- `assertAllowed()` 也檢查**參數值**：`product_id` 以 `,` 分開後 1～100 個、每個都通過 `isWorkId()`、沒有重複；`cdn_cache_min === '1'`；每個參數名稱只出現一次；`username`、`password`、`hash` 都是空字串。
-- `apiGet` 檢查**呼叫環境**：`couponList` 要求 `globalThis.location?.origin === 'https://www.dlsite.com'`；`productInfo`、`dlwatcher` 要求在 service worker 裡執行（`typeof ServiceWorkerGlobalScope !== 'undefined' && globalThis instanceof ServiceWorkerGlobalScope`，而且 `location.protocol === 'chrome-extension:'`）。不符就丟例外。先比 `protocol` 再做 `instanceof`：DLsite 頁面放一個 `<form id="ServiceWorkerGlobalScope">` 就能讓這個全域變成表單元素，`instanceof` 會丟例外，優惠券同步因此失效（v0.21，`verify:m7` 的假頁面有這個陷阱）。環境判斷寫成可注入的 `getRuntimeEnv()`，Vitest 測試時替換它（要在 Vitest 裡讓 `instanceof ServiceWorkerGlobalScope` 成立很麻煩）。
+  - `productInfo`、`productDetail`、`dlwatcher` 的 `credentials: 'omit'` 是必要的：有 host permission 的擴充功能請求，可能被當成同站而帶上 DLsite 的登入 cookie。
+- `assertAllowed()` 也檢查**參數值**：`product_id` 以 `,` 分開後 1～100 個、每個都通過 `isWorkId()`、沒有重複；`cdn_cache_min === '1'`；`workno` 剛好出現一次而且通過 `isWorkId()`；每個參數名稱只出現一次；`username`、`password`、`hash` 都是空字串。
+- `apiGet` 檢查**呼叫環境**：`couponList` 要求 `globalThis.location?.origin === 'https://www.dlsite.com'`；`productInfo`、`productDetail`、`dlwatcher` 要求在 service worker 裡執行（`typeof ServiceWorkerGlobalScope !== 'undefined' && globalThis instanceof ServiceWorkerGlobalScope`，而且 `location.protocol === 'chrome-extension:'`）。不符就丟例外。先比 `protocol` 再做 `instanceof`：DLsite 頁面放一個 `<form id="ServiceWorkerGlobalScope">` 就能讓這個全域變成表單元素，`instanceof` 會丟例外，優惠券同步因此失效（v0.21，`verify:m7` 的假頁面有這個陷阱）。環境判斷寫成可注入的 `getRuntimeEnv()`，Vitest 測試時替換它（要在 Vitest 裡讓 `instanceof ServiceWorkerGlobalScope` 成立很麻煩）。
 - 擴充功能頁面需要查價時送訊息（`lookup`、`recheck`），由 background 套用頻率限制與快取後回覆（§3.1）。
 - `product_id` 的逗號被 `URLSearchParams` 編碼成 `%2C`：2026-11-23 實測 DLsite 接受，結果和未編碼相同。
 - **只有 `couponList` 會帶 cookie。** 其他 DLsite 路徑（購物車、結帳、領券、帳號設定）一律不發請求。F2 購物車同步只讀你自己打開的購物車頁面 DOM。
@@ -230,7 +232,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
   "permissions": ["storage", "alarms", "notifications", "unlimitedStorage", "contextMenus"],
   "host_permissions": ["https://www.dlsite.com/*", "https://dlwatcher.com/*"],
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; img-src 'self' https://img.dlsite.jp data:; connect-src 'self' https://www.dlsite.com/maniax/product/info/ajax https://dlwatcher.com/product/; style-src 'self'; font-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; img-src 'self' https://img.dlsite.jp data:; connect-src 'self' https://www.dlsite.com/maniax/product/info/ajax https://www.dlsite.com/maniax/api/=/product.json https://dlwatcher.com/product/; style-src 'self'; font-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'"
   },
   "externally_connectable": { "ids": [], "matches": [] },
   "options_ui": { "page": "options.html", "open_in_tab": true }
@@ -239,7 +241,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 - `minimum_chrome_version: "120"`：規格依賴 `MessageSender.documentId`／`documentLifecycle`（Chrome 106）、`storage.session` 10 MB（Chrome 112）、`alarms` 最短 30 秒（Chrome 120）。舊版 Chrome 上，§3.2.4 的 `documentLifecycle` 檢查會靜默跳過、`drain` alarm 會被拉長。
 - CSP 說明：
   - `default-src 'self'` 讓沒有列出的資源類型（字型、媒體、`@import` 的 CSS 等）都只能來自擴充功能本身；`form-action 'none'` 讓擴充功能頁面的 `<form>` 無法送到任何網址；`frame-src 'none'`、`base-uri 'none'` 一併鎖住。
-  - `connect-src` 寫到**路徑**：擴充功能環境只能連到商品 API 那一個路徑與 DLWatcher 的 `/product/`，瀏覽器直接擋住 `/home/mypage/coupon` 等其他 DLsite 路徑。兩個端點的 `redirect` 都是 `error`，不受「轉址後忽略路徑」的規則影響。
+  - `connect-src` 寫到**路徑**：擴充功能環境只能連到商品 API、作品資料 API（v0.42）各一個完整路徑與 DLWatcher 的 `/product/`，瀏覽器直接擋住 `/home/mypage/coupon` 等其他 DLsite 路徑。這三個端點的 `redirect` 都是 `error`，不受「轉址後忽略路徑」的規則影響。
   - `object-src 'none'` 比 MV3 最低要求的 `'self'` 更嚴格；`style-src 'self'` 不擋 React 透過 CSSOM 設定的 `style` 屬性。
   - 這條 CSP **不約束 content script**（§3.2.5）。
 - `host_permissions` 只開這兩個網域。Chrome 對 `host_permissions` 的路徑部分不一定生效，所以帳號頁面的保護靠 §3.4 的 `apiGet` 與導覽規則，不靠權限。

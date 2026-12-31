@@ -5,9 +5,10 @@ import { Logo } from '../../components/Logo';
 import { Money, RateNote } from '../../components/Money';
 import { ThemeSwitch } from '../../components/Theme';
 import { BUTTON, CARD, PAGE } from '../../components/ui';
-import { useClock } from '../../components/useClock';
+import { useBulkbuyClock } from '../../components/useBulkbuy';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
+import { bulkbuyOf, groupByBulkbuy, plannerNotice, type Campaigns } from '../../lib/bulkbuy';
 import { COUPON_EXPIRING_WITHIN_MS } from '../../lib/coupons/expiring';
 import { couponConditionSummary, couponPeriod } from '../../lib/coupons/status';
 import { isoToMs, localDate, localMonthDayTime, msToIso } from '../../lib/dates';
@@ -64,7 +65,7 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
   const { lookups, look, errorOf } = useLookups();
   const { settings } = data;
 
-  const nowMs = useClock();
+  const { campaigns, nowMs } = useBulkbuyClock();
   const loading = (id: string) => lookups.get(id)?.loading === true;
   const viewOf = (id: string) => toWorkView(id, data, lookups.get(id)?.found);
   const views = selected.map(viewOf);
@@ -155,6 +156,7 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
         selected={selected}
         manual={manual}
         nowMs={nowMs}
+        campaigns={campaigns}
         onAdd={add}
         onRemove={remove}
         onManual={(id) => {
@@ -187,6 +189,7 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
           settings={settings}
           lastSuccessAt={sync.lastSuccessAt}
           nowMs={nowMs}
+          campaigns={campaigns}
         />
       )}
 
@@ -372,9 +375,10 @@ interface ResultProps {
   settings: Settings;
   lastSuccessAt: string | undefined;
   nowMs: number;
+  campaigns: Campaigns | null;
 }
 
-function Result({ plan, waiting, left, viewOf, coupons, settings, lastSuccessAt, nowMs }: ResultProps) {
+function Result({ plan, waiting, left, viewOf, coupons, settings, lastSuccessAt, nowMs, campaigns }: ResultProps) {
   const { view, computing, failed } = plan;
   if (failed) return <Notice>試算失敗，請重新整理這個頁面再試。</Notice>;
   if (!view || view.request.works.length === 0) return <p className="mt-4 text-ink-muted">計算中…</p>;
@@ -400,7 +404,15 @@ function Result({ plan, waiting, left, viewOf, coupons, settings, lastSuccessAt,
       <div className={computing ? 'opacity-50' : ''}>
         <Comparison view={view} coupons={coupons} />
         <Orders view={view} viewOf={viewOf} coupons={coupons} />
-        <Warnings view={view} viewOf={viewOf} coupons={coupons} unknownDiscounted={plan.unknownDiscounted} settings={settings} />
+        <Warnings
+          view={view}
+          viewOf={viewOf}
+          coupons={coupons}
+          unknownDiscounted={plan.unknownDiscounted}
+          settings={settings}
+          campaigns={campaigns}
+          nowMs={nowMs}
+        />
       </div>
       <p className="mt-2 text-xs text-ink-muted">
         依目前規則設定計算，結帳前請以 DLsite
@@ -533,16 +545,23 @@ function Warnings({
   coupons,
   unknownDiscounted,
   settings,
+  campaigns,
+  nowMs,
 }: {
   view: PlanView;
   viewOf: (id: string) => WorkView;
   coupons: Coupon[];
   unknownDiscounted: Coupon[];
   settings: Settings;
+  campaigns: Campaigns | null;
+  nowMs: number;
 }) {
   const { request, result } = view;
   const ended = request.works.filter((s) => saleEnded(s, request.nowMs));
-  const bundles = request.works.filter((s) => s.bulkbuyKey !== undefined);
+  // 每個合購活動一則（v0.42）；折扣不算進試算
+  const bundles = campaigns
+    ? groupByBulkbuy(request.works.map((s) => ({ snapshot: s, bulkbuy: bulkbuyOf(s, viewOf(s.id).paused, campaigns, nowMs) })))
+    : [];
   const titles = (list: PriceSnapshot[]) => list.map((s) => viewOf(s.id).title).join('、');
   const names = unknownDiscounted.map((c) => c.name).join('、');
   // §10.2 p：單價超過上限的非同人作品照樣算折扣，還沒有和 DLsite 比對過
@@ -570,11 +589,11 @@ function Warnings({
           定額的一次性券較多，只考慮其中 {MAX_LIMITED} 次，可能不是最便宜的買法；沒有全部考慮的券在下面的清單裡有標示。
         </Notice>
       )}
-      {bundles.length > 0 && (
-        <Notice tone="info" testId="warn-bundle">
-          這幾件有組合折扣（まとめ買い）活動，試算沒有算進去，一起買可能更便宜：{titles(bundles)}
+      {bundles.map((g) => (
+        <Notice key={g.key} tone="info" testId="warn-bundle">
+          {plannerNotice(g, g.works.length, titles(g.works.map((w) => w.snapshot)))}
         </Notice>
-      )}
+      ))}
     </>
   );
 }

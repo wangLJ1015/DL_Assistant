@@ -25,7 +25,7 @@ const TEXT_ON: Record<string, string[]> = {
   ink: ['page', 'surface', 'raised', 'accent-soft', 'good-soft'],
   'ink-soft': ['page', 'surface', 'raised', 'accent-soft', 'line', 'placeholder'],
   'ink-muted': ['page', 'surface', 'raised', 'accent-soft', 'good-soft'],
-  accent: ['page', 'surface', 'raised', 'warn-soft'],
+  accent: ['page', 'surface', 'raised', 'warn-soft', 'accent-soft'],
   sale: ['page', 'surface', 'raised', 'accent-soft', 'sale-soft'],
   warn: ['page', 'surface', 'raised', 'accent-soft', 'warn-soft'],
   good: ['surface', 'raised', 'good-soft'],

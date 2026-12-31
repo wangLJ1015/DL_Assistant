@@ -1,6 +1,6 @@
 # DL_Assistant 專案規格書
 
-> 版本：v0.41（草案，表格標題的排序按鈕）　日期：2026-12-31
+> 版本：v0.42（草案，M13 合購活動）　日期：2026-12-31
 > 一句話說明：Chrome 擴充功能。把 DLsite 加入購物車的作品自動列入追蹤，定時查價、顯示史低與價格走勢，出現優惠時跳出通知；也能隨時查任一作品的史低，並依你手上的優惠券算出最划算的買法。
 >
 > 變更紀錄見 [CHANGELOG.md](CHANGELOG.md)。規格分成四個檔案，章節編號跨檔案沿用：
@@ -66,6 +66,18 @@
 - 搜尋名稱或作品編號，多個關鍵字用空白隔開、都要符合、順序不拘。全形半形、大小寫、平假名片假名、繁體字與日文漢字（「貓」和「猫」，常用字對照表）視為相同，空白與符號不算。作品編號只比對像編號的關鍵字（`RJ…`／`BJ…`／`VJ…`，或 4 位以上的數字），「催眠 2」才不會列出編號裡有 2 的每一件（v0.38）。
 - 名稱完全包含關鍵字的優先；**一件都沒有時**才列出相近的並說明：4 個字以上容許錯 1 個字、8 個字以上 2 個字；中日文另外容許中間隔著別的字（「猫店員」→「猫カフェ店員」），整段不超過關鍵字的 3 倍長。
 
+**F7、F15 合購活動（セット割，v0.42，使用者要求）**
+- 追蹤的作品有合購活動（一次買滿幾件就打折）時，顯示門檻件數、折扣、截止時間，也能只看同一個活動的作品來湊件數。活動內容來自作品資料 API（§5.1），每個活動只讀一次（§3.1）。判斷與文字集中在 `lib/bulkbuy.ts`（純函式），各頁共用。
+- 儀表板表格上方每個活動一行：「合購：4 部以上 70% OFF，1/7 12:59 截止（清單裡有 12 件）」加上「只看這些作品」按鈕，按下後變成「顯示全部作品」。沒有活動時整行不出現；超過 5 個活動時只列 5 行，其他的用選單篩選。
+- 「折扣」欄的第二行放短標籤「合購 70%」，滑鼠停留與螢幕閱讀器讀得到完整內容（使用者決定：一個活動常有很多件，每列重複整句會讓列變高）。不新增表格欄位，也不新增排序方式。
+- 「合購」選單在 `WorkFilterBar`，儀表板與試算頁共用，和搜尋、只看史低、排序可以同時用。清單裡沒有合購的作品時不顯示。篩選中的活動到期（或清單裡已經沒有它的作品）時，自動恢復成全部作品。
+- 截止時間寫**最後還有效的那一分鐘**：API 的結束時間 14:00（日本時間）是「不含」，畫面寫日本 13:59，也就是台灣 12:59，和 DLsite 活動頁、「折扣截止」欄一致。
+- 只在 `startsAt ≤ 現在 < endsAt` 時顯示；頁面開著時到了開始或結束的時間會自己更新（`useClock()`）。
+- **內容讀不到或有任何一項不符時只寫「有合購活動」**，不猜數字，也不從活動代號推測。已知活動已經結束、但商品 API 還回傳同一個代號時什麼都不寫，不會變回「有合購活動」。
+- 暫停追蹤的作品不再查價，代號可能是舊的：只有活動內容已知而且還沒結束時才顯示。目前查不到的作品不顯示。
+- 臨時查詢（popup 的「查詢這個作品」、右鍵的 `lookup.html`）的結果也有一行：已經存著內容的活動寫完整內容，沒有的只寫「有合購活動」，**不為了臨時查詢去讀**（使用者決定，§3.5）。作品頁徽章不寫（大小固定，content script 也讀不到儲存資料）。
+- 合購的折扣不算進試算金額，也沒有通知。
+
 **F7 儀表板的外觀（v0.35）**
 - 右上角三選一：淺色、深色、跟隨系統（預設）。存成 `settings.theme`，送 `setSettings` 給 background 寫入（§4.2），下次開啟沿用，其他開著的儀表板、試算頁與設定頁分頁跟著變。沒有存成功時恢復成原本的並顯示原因。
 - 套用在儀表板、試算頁（v0.37）與設定頁（v0.40，使用者要求），三頁都能切換，用同一個設定。popup、臨時查詢與作品頁徽章維持淺色；這三頁用到的元件，顏色一律用 `components/theme.css` 的語意名稱；沒有用到的（`LookupPanel`）還是直接寫灰階，要讓別的頁面也有深色時再換。只有 `<html>` 帶 `data-theme` 的頁面才會變深色。
@@ -113,7 +125,8 @@
 - 沒有價格、查不到（下架）的作品不算進去，結果上方標示「還有 N 件沒有算進去」。查價當時在特價、但特價已經截止的作品照算，另外警告價格可能不對。每件都標示查價時間（v0.27）。
 - 「重新查價」（v0.27）：追蹤中的走 `recheck`；沒有追蹤的送 `lookup {id, fresh: true}`，10 分鐘內查過的沿用並說明，超過就真的重查（§3.5）；暫停追蹤的不查，說明要先恢復追蹤。查詢途中與失敗時留著上一次的價格繼續算，另外寫出原因；查到已經下架時才拿掉。
 - 「留著不用」送 `setCouponReserved`；設定的「我用特定付款方式」「沒寫清楚的券當成可以用在特價中的作品」也在這一頁勾選（`setSettings`）。
-- 有組合折扣（`bulkbuy_key`）的作品只提示，不算進去。頁面說明一筆結帳只能用一張券、以 DLsite 購物車的金額為準、結帳失敗券會退回；不操作購物車，也不提供優惠券管理頁的連結（§3.4）。
+- 有合購活動（`bulkbuy_key`）的作品只提示，不算進去，每個活動一則（v0.42）：內容、試算的作品裡有幾件、還差幾件（或已經達到件數）、是哪幾件，並說明折扣沒有算進試算金額、要一起結帳才適用、單件折扣較高的作品合購不一定比較便宜。內容不明時寫「這幾件有合購活動，一起買可能更便宜，試算沒有算進去」。
+- 頁面說明一筆結帳只能用一張券、以 DLsite 購物車的金額為準、結帳失敗券會退回；不操作購物車，也不提供優惠券管理頁的連結（§3.4）。
 
 **F1 偵測方式**
 - content script 在 `document` 上以 capture 階段監聽 `click` 與 `auxclick`（中鍵、Ctrl＋點擊開新分頁也要偵測），用 `selectors.ts` 的選擇器判斷目標是不是加入購物車按鈕。用事件委派，動態載入的按鈕也偵測得到。只處理 `event.isTrusted === true` 的事件。
@@ -143,7 +156,13 @@
 ### 3.1 對外請求的節制
 - DLsite 商品 API 一次最多查 100 個作品 ID，請求之間間隔至少 1 秒。
 - DLWatcher 每個作品 23 小時內最多請求一次（對方回傳 `Cache-Control: max-age=86400`），請求之間間隔至少 2 秒。每件作品最近一次請求 DLWatcher 的時間存在 `chrome.storage.local` 的 `dlwatcherLastRequest`（只存編號與時間），追蹤查價與臨時查詢都先檢查它，瀏覽器重開也不會在 23 小時內重複請求。（v0.14：原本是 24 小時。定時查價每 6 或 24 小時一輪，一件作品在一輪裡可能晚幾十分鐘才輪到，用 24 小時的話下一輪會差一點點而被跳過，實際變成 30～48 小時才更新一次；留 1 小時的餘裕。請求時間記「送出的時候」。）
-- 商品 API 與 DLWatcher **只由 background 呼叫**，頻率限制、退避與快取才能集中管理（§3.4）。
+- 商品 API、作品資料 API 與 DLWatcher **只由 background 呼叫**，頻率限制、退避與快取才能集中管理（§3.4）。
+- **合購活動（作品資料 API，v0.42）**：
+  - 什麼時候讀：追蹤中（沒有暫停）、查得到的作品帶著 `bulkbuy_key`，而且這個代號沒有存過，或到了可以重試的時間。商品 API 的佇列清空後才讀，一個代號只用一件作品查一次。讀到之後，到活動結束前都不再請求。
+  - 和商品 API 共用同一個請求時段（至少隔 1 秒）；商品 API 退避中時也不送。
+  - 失敗只影響這個代號，**不讓查價跟著退避**。429、5xx、連不上：1 小時後才能重試，連續失敗時每次加倍，最長 24 小時，這一輪剩下的代號也不送。其他（其他 4xx、看不懂、代號不符、作品不存在）：24 小時後才能重試，並換另一件作品查。不另外設 alarm，時間到了之後由下一次查價順便重試。
+  - 每一輪（從上一次定時查價算起）最多讀 5 個代號，避免資料異常時大量請求。
+  - 活動已經結束、商品 API 卻還回傳同一個代號（快取沒更新，或活動延長）：距離上次請求滿 24 小時才再讀一次。
 - 不自訂 User-Agent（瀏覽器不允許 fetch 改這個標頭，也不值得為此多要權限）。用頻率限制與快取節制流量。
 - 間隔以**實際送出**的時間計算：前一個請求晚了幾十毫秒才送出時，下一個也跟著往後延（v0.20）。
 - 遇到 HTTP 429 或 5xx（以及商品 API 整批被 4xx 拒絕，§4.1）就用指數退避：依次在 1 分、2 分、4 分後重試，三次重試都失敗（連續第 4 次失敗）就暫停該來源 6 小時；成功一次就清掉。退避狀態存在 `chrome.storage.local`，service worker 重啟後還記得（§4.1）。（v0.13 寫「連續失敗 3 次就暫停」，4 分鐘那一步永遠用不到，v0.14 改成上面的說法。）
@@ -171,7 +190,7 @@
 - zod 解析不使用 `reportInput` 之類會把原始值帶進錯誤物件的選項；錯誤只記錄 `issue.path` 與 `issue.code`。
 - 送給 DLWatcher 的只有作品編號，不送 cookie、帳號、購物車或優惠券內容。但對方仍會知道：你的 IP、查詢的作品編號與時間，也可能從請求辨識出這是本擴充功能；網域日後若換了持有者，新的持有者也會知道。送出的時機只有三種：作品在追蹤清單裡、你按了「查史低」、在購買試算加入還沒有價格的作品（F15，走 §3.5 的臨時查詢）。設定頁與 popup 的開關說明都照這樣寫（v0.33 更正：原本漏了購買試算），並提供「關閉 DLWatcher」選項。
 - 設定頁也寫明 DLsite 與頁面腳本能知道的事：
-  - DLsite 每次查價會收到要查的作品編號：追蹤清單，以及按「查史低」或在購買試算加入的作品（商品 API 不帶登入資訊，但 IP 和你瀏覽時相同），也可能從請求認出這是本擴充功能。
+  - DLsite 每次查價會收到要查的作品編號：追蹤清單，以及按「查史低」或在購買試算加入的作品（商品 API 不帶登入資訊，但 IP 和你瀏覽時相同），也可能從請求認出這是本擴充功能。追蹤的作品有合購活動時，會再用其中一件的編號讀一次活動內容，同一個活動在結束前只讀一次（讀取失敗時會再試），一樣不帶登入資訊（v0.42）。
   - 頁面上的廣告與分析腳本可能偵測到本擴充功能已安裝（徽章的外框在頁面 DOM 裡；content script 的優惠券請求不會出現在頁面的 Resource Timing 紀錄，§10.3）。關閉徽章可以減少這類資訊。
 - 瀏覽作品頁本身不會去查那件作品的價格或史低（§3.5）。開啟 DLsite 頁面時可能發生的請求有三種，設定頁都寫明（v0.33 更正：原本寫唯一的例外是優惠券同步）：
   - 優惠券同步（F14）：任何 DLsite 頁面都可能觸發，成功後 6 小時內、失敗、未登入或沒有收到結果後 1 小時內不會自動再請求；「立即同步」不受這個限制。
@@ -181,7 +200,7 @@
 
 ### 3.4 對外請求與帳號操作的邊界
 完整規則見 [docs/security.md](docs/security.md)（§3.4）。摘要：
-- 所有對外請求只能透過 `apiGet`，路徑完全比對；只有 content script 的 `couponList` 會帶 cookie，商品 API 與 DLWatcher 只由 background 呼叫。
+- 所有對外請求只能透過 `apiGet`，路徑完全比對；只有 content script 的 `couponList` 會帶 cookie，商品 API、作品資料 API 與 DLWatcher 只由 background 呼叫。
 - 開分頁、連結、通知點擊只能用 `buildWorkUrl()` 與 `nav.ts` 的常數，以型別、元件、語法規則、打包掃描四層防線**降低機率**（相依套件仍是已知風險，見 §11）。
 - ⚠️ **不要呼叫 `GET /home/mypage/coupon`**（少了 `/list/ajax`），這是**領券**端點。
 
@@ -190,6 +209,7 @@
 - 查過哪些作品，唯一會留在 `chrome.storage.local` 的是 `dlwatcherLastRequest` 裡的作品編號與請求時間（§3.1 的 23 小時限制要跨瀏覽器重開）。每次寫入與每輪定時查價時刪掉超過 24 小時的，所以查過的編號最多留 24 小時再加一個查價週期（瀏覽器沒開的時間另計，v0.20）。
 - 試算頁選好的作品（含沒有追蹤的）記在那個分頁的 `sessionStorage`，關掉分頁就清空（F15，v0.40）。
 - 查到時一併更新 `exchangeRate`（F11，v0.34）：只有匯率與時間，看不出查了哪一件。
+- 臨時查到的作品有合購活動時，**不讀活動內容**（v0.42，使用者決定）：已經存著的照樣顯示，沒有的只寫「有合購活動」。作品加入追蹤後才照 §3.1 讀。
 - 作品頁徽章**不主動發任何網路請求**。已追蹤的作品，徽章只用本機資料（`snapshots`、`history`、`priceLog`）；未追蹤的作品，徽章只顯示「查史低」按鈕。
 - 只有你真的點擊「查史低」（`isTrusted`）時，content script 才送 `lookup {id}`，background 才查 DLsite 與 DLWatcher。
 - `chrome.storage.session` 維持預設存取層級（content script 讀不到），只有 background 讀寫；查詢結果由 background 回覆給 content script。
@@ -293,6 +313,7 @@ MV3 service worker 閒置 30 秒會被終止，記憶體裡的狀態會消失。
 - 處理中每送出一步就把 `drain` alarm 設成 30 秒後（chrome.alarms 的最短間隔），像「沒人按就會響」的開關：service worker 在某一步中途被終止時，30 秒後由 alarm 叫醒接著做。alarm 在處理途中觸發時（一步等很久），再設一次。佇列清空時清掉 `drain`。（M3 實測：處理到第 3/10 件時用 `stopAllWorkers` 終止，42 秒後做完，每件只請求一次。）
 - 佇列的寫法：`ids` 是待處理的作品，`nextIndex` 之前的已完成。新加入追蹤、按「重新查價」的作品排到最前面（同時把已完成的部分清掉、`nextIndex` 歸零）；處理完一步時，佇列沒被改過就把 `nextIndex` 往後移，被改過就把做完的作品從剩下的裡面拿掉。`nextAt` 是這個來源下一次可以送請求的時間（請求間隔、退避都寫在這裡）。臨時查詢（§3.5）不排進佇列，但和佇列共用同一個 `nextAt`：送請求之前先在 `writeQueue` 裡預約一個時段（把 `nextAt` 往後推），所以兩邊同時送也維持 §3.1 的間隔，退避與失敗次數也一起算。前面要等超過 15 秒（退避中）就不送，直接回覆暫時查不到（v0.19）；等到時段時再確認一次來源沒有在等待途中進入退避（v0.20）。
 - 一輪查價（`check` alarm，週期是 `checkIntervalHours`）：所有沒有暫停的追蹤作品排進 `productInfo`；DLWatcher 使用中時，23 小時內沒請求過的排進 `dlwatcher`。`check` alarm 與 `lastRunAt` 在 M3 就實作（`priceLog` 要有定時查價才累積得起來）；M4 在同一個流程加上通知規則。
+- **合購活動**（v0.42，`lib/bulkbuy-sync.ts`）：商品 API 的佇列清空後，檢查有沒有要讀的活動代號（§3.1），有的話當成 `productInfo` 時段裡的一步，一次一個，同樣受 60 秒期限與 `drain` alarm 管理；不排進佇列，要讀哪一個每次由快照與 `bulkbuyCampaigns` 重新算出來，所以 service worker 被終止也不會漏掉或重複。寫入失敗時記錄錯誤，1 小時內不再試。
 - 所有事件監聽器（`alarms.onAlarm`、`runtime.onMessage`、`contextMenus.onClicked`、`notifications.onClicked`）都在 `background.ts` 最上層同步註冊。
 - 右鍵選單在 `runtime.onInstalled` 先 `chrome.contextMenus.removeAll()` 再 `create`，不在 service worker 每次啟動時建立（重複的 `id` 會出錯）。
 
@@ -304,7 +325,7 @@ MV3 service worker 閒置 30 秒會被終止，記憶體裡的狀態會消失。
 - IndexedDB 連線處理 `versionchange` 事件：收到就關閉連線並提示重新整理頁面。
 - 同步鎖與 `syncToken` 的「讀取、判斷、寫入」也放在同一個 Promise 佇列裡執行，兩個分頁同時送 `shouldSyncCoupons` 時只有一個拿到 token。
 - **寫入與通知的先後**：以 §4.1 的一批（商品 API 一次最多 100 件）為單位。整批每件作品依 §6.1 處理完後，用**一次** `chrome.storage.local.set({...})` 寫入 `snapshots`、`ruleState`、`notified`、`recentNotifications`、`exchangeRate`（F11），`priceLog` 用一個 IndexedDB transaction 寫入，然後才把這批的候選合併成一則通知並呼叫 `chrome.notifications.create`。service worker 若在中間被終止，寧可漏發也不重複發；漏發的通知仍在「最近的通知」看得到。跨批次不合併（一輪查價最多 10 批，可能出現多則通知）。§4.1 拆半找壞編號時，每一個成功寫回的一半各算一批（v0.15）。（每件各寫一次的話，1,000 件要序列化 1,000 次整份資料；一次 `set` 寫多個 key 是否不可分割，見 §10.3。）
-- **清理**：移除追蹤時刪掉該作品的 `RuleState`、`snapshots`（`priceLog` 與 `history` 保留，重新追蹤時還能用；`history` 有 `dlwatcherLastRequest` 擋著，23 小時內重新追蹤不會再請求；DLWatcher 查詢途中被移除的，查到的 `history` 也照存，v0.20）；每次同步優惠券後，刪掉已不存在的 `coupon.key` 的 `RuleState` 與 `Settings.reservedCouponKeys`；過期的券自動刪除（§5.4，v0.40）。
+- **清理**：移除追蹤時刪掉該作品的 `RuleState`、`snapshots`（`priceLog` 與 `history` 保留，重新追蹤時還能用；`history` 有 `dlwatcherLastRequest` 擋著，23 小時內重新追蹤不會再請求；DLWatcher 查詢途中被移除的，查到的 `history` 也照存，v0.20）；每次同步優惠券後，刪掉已不存在的 `coupon.key` 的 `RuleState` 與 `Settings.reservedCouponKeys`；過期的券自動刪除（§5.4，v0.40）；已經結束（或沒有讀到內容）、而且沒有任何快照帶著代號的合購活動，在 background 啟動與每一輪查價時刪除（還在等重試的留著，v0.42）。
 
 ---
 
@@ -335,7 +356,26 @@ GET https://www.dlsite.com/maniax/product/info/ajax?product_id=RJ001,RJ002,...&c
 | `site_id` / `work_type` | `home` / `SOU` | 樓層與作品形式，用來比對券的適用範圍。試算以這裡的 `site_id` 為準，不用網址判斷的分站 |
 | `custom_genres` | `["20261016coupon50", ...]` | **作品被列入哪些活動分類**。券的 `custom_genre` 條件就是比對這裡 |
 | `is_noreduction` | false | 推測是「不能用券」，待確認（§10.2 f） |
-| `bulkbuy_key` | `"set20261120anniv65"`／null | 組合折扣（まとめ買い）活動。只用來在試算頁提示；形狀不對時當作沒有，不影響同一筆的其他欄位（v0.26） |
+| `bulkbuy_key` | `"set20261120anniv65"`／null | 合購活動（セット割、まとめ買い）的代號，活動結束後變成 null。形狀不對時當作沒有，不影響同一筆的其他欄位（v0.26）；活動內容由下面的作品資料 API 讀（v0.42） |
+
+**作品資料 API（合購活動的內容，v0.42，2026-12-31 實測）**
+
+```
+GET https://www.dlsite.com/maniax/api/=/product.json?workno=RJ433581
+```
+- 不用登入，一次一件；`maniax` 路徑查得到其他分站的作品。最外層是陣列，剛好 1 筆；作品不存在時是 `[]`。一筆有兩百多個欄位，24～38 KB，只讀下面幾個。和商品 API 一樣沒有文件。
+
+| 欄位 | 有活動 | 沒有活動 | 驗證 |
+|---|---|---|---|
+| `workno` | `"RJ433581"` | 同左 | 等於查的那一件 |
+| `is_bulkbuy` | true | false | 是 true |
+| `bulkbuy_key` | `"set20261225winter"` | null | 等於要查的代號 |
+| `bulkbuy_per_items` | 4 | 0 | 2～99 |
+| `bulkbuy_discount_rate` | 70 | 0 | 1～99 |
+| `bulkbuy_start`／`bulkbuy_end` | `"2026-12-25 14:00:00"`／`"2027-01-07 14:00:00"` | null | 日本時間，用 `parseJst()`；開始早於結束，結束不晚於現在 + 400 天 |
+
+- **任何一項不符就整個當作讀不到**，不顯示一部分的數字。`bulkbuy_title`、`bulkbuy_price` 不存。
+- 活動代號不放進任何網址，只拿來和回應比對。
 
 ### 5.2 DLWatcher（史低與歷史，已實測）
 
@@ -388,6 +428,7 @@ GET https://dlwatcher.com/product/{作品編號}.json
 | `untracked` | `storage.local` | `[id, at][]`（你在擴充功能裡移除的作品，F2 不加回來；最多 1,000 筆、保留 180 天） | 否 |
 | `lastManualSyncAt` | `storage.local` | `string`（§3.2.4 `syncCouponsNow` 冷卻） | 否 |
 | `exchangeRate` | `storage.local` | `ExchangeRate`（F11，v0.34） | 否 |
+| `bulkbuyCampaigns` | `storage.local` | `BulkbuyCampaign[]`（載入後以 `key` 放進 `Map`，最多 50 筆，v0.42） | 否 |
 | `recheckAt` | `storage.local` | `[id, at][]`（§3.2.4 `recheck` 冷卻；查已追蹤但沒有價格的作品也共用，§3.5） | 否 |
 | `seenDocuments` | `storage.session` | `{ badge, cart, track }`，各是 `[documentId, at][]`（§3.2.4） | 否 |
 | `rateCounters` | `storage.session` | `[key, 這一分鐘的開始時間, 次數][]`，每種訊息的每分鐘計數（§3.2.4；`badgeInfo` 依分頁分開） | 否 |
@@ -443,7 +484,7 @@ interface PriceSnapshot {
   episode?: { key: string; startedAt: string };  // 目前這段優惠（§6.1）；key 建立後不重算，規則表的 episodeKey 一律指它；沒有打折時省略（查不到時保留，§6.1 第 3 步）
   pointRate: number;
   couponFacts: CouponFacts;
-  bulkbuyKey?: string;     // 組合折扣活動（bulkbuy_key），試算頁提示用（v0.26）
+  bulkbuyKey?: string;     // 合購活動的代號（bulkbuy_key，v0.26）；活動內容在 bulkbuyCampaigns（v0.42）
   releasedAt?: string;     // 發行日（API 的 regist_date，v0.37）
   priceTwd?: number;       // v0.34 起不再寫入也不使用；schema 還留著，以前存的快照才不會整筆驗證失敗
   checkedAt: string;
@@ -453,6 +494,21 @@ interface PriceSnapshot {
 interface ExchangeRate {
   twdPerJpy: number;       // 1 日圓等於多少台幣，0.05～1；範圍外的一定是資料有問題，不採用
   at: string;              // 查到的時間，和同一次查價的 checkedAt 相同
+}
+
+// 合購活動（key: "bulkbuyCampaigns"，§5.1 作品資料 API，v0.42）。哪些作品屬於這個活動看 PriceSnapshot.bulkbuyKey
+interface BulkbuyCampaign {
+  key: string;             // bulkbuy_key，1～100 字
+  offer?: {                // 讀到才有；沒有就只寫「有合購活動」。再讀一次失敗時留著上一次的
+    minItems: number;      // 2～99
+    discountRate: number;  // 1～99
+    startsAt: string;
+    endsAt: string;        // 不含：2027-01-07 14:00 JST 起就結束了
+  };
+  checkedAt: string;       // 最近一次請求的時間
+  failures: number;        // 連續失敗次數，成功歸零
+  nextTryAt?: string;      // 失敗後，這個時間之前不再請求
+  busy?: true;             // 最近一次失敗是 429、5xx 或連不上：這一輪剩下的代號也不送（§3.1）
 }
 
 // 作品的用券相關資訊（來自 §5.1 商品 API，存在 PriceSnapshot.couponFacts）
@@ -808,6 +864,9 @@ DL_Assistant/
 │  │  ├─ api/endpoints.ts       # apiGet、assertAllowed、端點表、呼叫環境檢查；唯一可以呼叫 fetch 的檔案
 │  │  ├─ api/dlsite.ts          # 商品 API 的 zod schema 與轉換
 │  │  ├─ api/dlwatcher.ts       # DLWatcher 的 zod schema 與轉換
+│  │  ├─ api/product-detail.ts  # 作品資料 API 的 zod schema 與轉換（合購活動，§5.1）
+│  │  ├─ bulkbuy.ts             # 合購活動：要不要顯示、文字、分組、下一個要讀的代號（F7，純函式）
+│  │  ├─ bulkbuy-sync.ts        # 合購活動的讀取、寫入與刪除（§3.1、§4.1，background 專用）
 │  │  ├─ coupons/parse.ts       # 優惠券 API 回應解析（zod、price_sum 正規化、逐筆驗證）
 │  │  ├─ coupons/sync.ts        # 同步排程、同步鎖、結果判斷與寫入、立即同步（§5.4，background 專用）
 │  │  ├─ coupons/eligibility.ts # 券適不適用某件作品（§12.2 的 E、B；到期提醒與 M8 試算共用，純函式）
@@ -869,7 +928,7 @@ DL_Assistant/
 │     ├─ SettingToggle.tsx      # 設定的開關與說明（popup、設定頁共用）
 │     └─ ExportButton.tsx       # 匯出下載（blob: 網址的 <a download>，§3.7）
 └─ tests/                       # Vitest 測試；fixtures/ 放去識別化的 API 回應範例
-   ├─ e2e/                      # Chrome 實機驗證（CDP pipe，不用 puppeteer）：verify-m1.ts、verify-m2.ts（假的 DLsite 頁面）、verify-m3.ts（假的商品 API 與 DLWatcher）、verify-m4.ts（通知與 storage 寫入的不可分割性）、verify-m5.ts（儀表板）、verify-m6.ts（徽章與臨時查詢）、verify-m7.ts（優惠券同步）、verify-m8.ts（購買試算）、verify-m9.ts（匯出、台幣顯示、popup 摘要）、verify-m10.ts（設定頁）、verify-m11.ts（儀表板與試算頁的外觀）、verify-m12.ts（清單的篩選排序與封面圖）、check-context-menu.ts（原生右鍵選單，要有桌面的 Windows）、check-dev-csp.ts
+   ├─ e2e/                      # Chrome 實機驗證（CDP pipe，不用 puppeteer）：verify-m1.ts、verify-m2.ts（假的 DLsite 頁面）、verify-m3.ts（假的商品 API 與 DLWatcher）、verify-m4.ts（通知與 storage 寫入的不可分割性）、verify-m5.ts（儀表板）、verify-m6.ts（徽章與臨時查詢）、verify-m7.ts（優惠券同步）、verify-m8.ts（購買試算）、verify-m9.ts（匯出、台幣顯示、popup 摘要）、verify-m10.ts（設定頁）、verify-m11.ts（儀表板與試算頁的外觀）、verify-m12.ts（清單的篩選排序與封面圖）、verify-m13.ts（合購活動）、check-context-menu.ts（原生右鍵選單，要有桌面的 Windows）、check-dev-csp.ts
    └─ lint-fixtures/            # 每一種違規寫法的範例檔與應該擋下它的規則，CI 確認 ESLint 都會報錯（§3.4）
       └─ content/               # content script 專用的 DOM 寫法範例（§3.2.5）
 ```
@@ -894,6 +953,7 @@ DL_Assistant/
 | M10 設定頁（✅ 2026-12-25；v0.33 依審查修正；`verify:m10` 在 Chrome 159 上 22/22 通過（v0.40），DLsite 頁面、商品 API 與 DLWatcher 都是 CDP 回應的假資料，不連網。沒有驗證到：Windows 鎖定畫面實際顯示的通知、在 `chrome://extensions` 按「擴充功能選項」、螢幕閱讀器、真正的 popup 視窗） | F17 設定頁、manifest 的 `options_ui` | 每一項設定都改得動而且存得下來；連續改好幾項不會互相蓋掉；改查價週期後 alarm 跟著重建；§3.3 的說明都有寫，而且和實際行為一致 |
 | M11 儀表板的外觀（✅ 2026-12-26；v0.36 依審查修正；`verify:m11` 在 Chrome 159 上 20/20 通過（v0.37 加上試算頁、v0.40 加上設定頁），追蹤清單與 API 回應都是假資料，不連網。沒有驗證到：螢幕閱讀器、Windows 的高對比模式） | F7 的版面、摘要數字、深淺色模式 | 三種模式都換得掉、存得下來；兩種模式的文字對比都至少 4.5:1；其他頁面不受影響；視窗寬 375～1280 都不會整頁左右捲 |
 | M12 清單的篩選排序與試算頁的封面圖（✅ 2026-12-27；v0.38 依審查修正；`verify:m12` 在 Chrome 159 上 25/25 通過（v0.41 加上表格標題的排序按鈕），追蹤清單、封面圖與 API 回應都是假資料，不連網。追蹤 1,000 件時試算頁的搜尋與排序約 0.1～0.2 秒（門檻 0.6 秒），清除約 0.3～0.4 秒（1.2 秒）；儀表板的搜尋與排序約 0.2～1.3 秒（1.5 秒），清除約 1.3～2.2 秒（3 秒），和電腦當時的負載有關。沒有驗證到：真的封面圖、螢幕閱讀器、實體的觸控裝置） | F7、F15 的搜尋、史低篩選、排序；F15 的封面圖與資訊卡；試算頁的深淺色 | 兩頁用同一套規則，排序結果正確；滑鼠與鍵盤都看得到作品資訊、選得到作品；試算頁跟著儀表板換色 |
+| M13 合購活動（✅ 2026-12-31；`verify:m13` 在 Chrome 159 上 18/18 通過，追蹤清單與 API 回應都是假資料，不連網；`verify:chrome` 20/20 通過，其中一項由 background 真的送一次作品資料 API，用的是沒有活動的作品。沒有驗證到：真的有活動的作品從擴充功能讀到儀表板的整段流程（真的回應只用 fixture 測過解析）、登入狀態、和 DLsite 購物車的金額核對、螢幕閱讀器） | F7、F15 的合購活動：作品資料 API、儀表板的標示與篩選、試算頁的提示、設定頁的隱私說明 | 一個活動只讀一次；讀不到或不符時只寫「有合購活動」；失敗不影響查價；活動結束時開著的頁面自己更新；折扣不算進試算、不通知；CSP 只多一個完整路徑，權限不變 |
 | 第二階段（選做） | Python ＋ GitHub Actions 每日查價，推播到 Discord / Telegram；試算超過 15 件時的近似解；F10 匯入（§3.7 的草案）；「折扣又加深」通知；用 `declarativeNetRequest` 擋下擴充功能發起的領券導覽（§11） | 瀏覽器沒開也收得到通知 |
 
 ---
@@ -910,6 +970,7 @@ DL_Assistant/
 | 風險 | 影響 | 對策 |
 |---|---|---|
 | DLsite 改版或改 API | 查價或偵測購物車失效 | zod 逐筆驗證及早發現；選擇器集中管理；儀表板顯示「最後成功查價時間」 |
+| 作品資料 API 改版、關閉，或同一個代號裡每件作品的折扣不同（v0.42） | 讀不到合購內容，或寫出來的折扣和某幾件不符 | 逐項驗證，任何一項不符就只寫「有合購活動」；失敗不影響查價；不算進試算金額，提示寫明以購物車為準。折扣是不是整個活動都相同還沒有把握（planner.md §10.2 t） |
 | DLWatcher 停止服務或改格式 | 沒有史低與歷史 | 自己保留查價紀錄；DLWatcher 失敗時改用自己的最低價；連續 7 天全部失敗就自動暫停 |
 | DLWatcher 回傳格式正確但內容是假的（例如網域換了持有者） | 史低被壓低，`lowest` 不再通知、一直建議「等特價」 | §3.6 合理性檢查；DLWatcher 與自己的史低並列顯示 |
 | DLWatcher 或優惠券說明含惡意內容 | XSS 打到已登入的 DLsite 頁面，或用網址追蹤使用者 | §3.2.1 只當純文字（`DOMParser`）；§3.2.2 URL 由程式自己組；zod 驗證；收緊的 CSP |

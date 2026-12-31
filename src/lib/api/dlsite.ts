@@ -21,7 +21,7 @@ export const productEntrySchema = z.object({
   work_type: z.string().regex(/^[A-Z0-9]{1,20}$/),
   custom_genres: z.array(z.string().max(100)).max(200),
   is_noreduction: z.boolean(),
-  /** 組合折扣（まとめ買い）活動；只用來在試算頁提示，看不懂時當作沒有，不影響這一筆的其他欄位。 */
+  /** 合購活動（セット割）的代號；看不懂時當作沒有，不影響這一筆的其他欄位。活動內容在 product-detail.ts。 */
   bulkbuy_key: optionalText(100).catch(undefined),
   /** 販売日（JST，`YYYY-MM-DD HH:mm:ss`）；只用來排序與顯示，看不懂時當作沒有，不影響這一筆的其他欄位。 */
   regist_date: optionalText(40).catch(undefined),

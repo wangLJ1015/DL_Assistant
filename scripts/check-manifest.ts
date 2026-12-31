@@ -92,7 +92,7 @@ const jsFiles = files.filter((f) => f.endsWith('.js'));
 if (files.some((f) => f.endsWith('.map'))) fail('source maps must not be shipped');
 
 /**
- * 套件內建的說明網址（不會被請求，只是字串）。CSP 的 connect-src 只允許兩個 DLsite／DLWatcher 路徑與 'self'，
+ * 套件內建的說明網址（不會被請求，只是字串）。CSP 的 connect-src 只允許 DLsite 的兩個完整路徑、DLWatcher 的 /product/ 與 'self'，
  * 即使有程式想連這些網域也會被瀏覽器擋住；這份清單只是讓打包掃描不把這些字串當成可疑網域。
  * - github.com：date-fns 在 unicode token 錯誤訊息裡放的說明連結（M5）。
  */

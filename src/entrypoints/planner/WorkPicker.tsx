@@ -5,6 +5,7 @@ import { NavLink } from '../../components/NavLink';
 import { BUTTON, CARD, FIELD, SEGMENT, SEGMENTS } from '../../components/ui';
 import { WorkFilterBar } from '../../components/WorkFilterBar';
 import { WorkImage } from '../../components/WorkImage';
+import { groupByBulkbuy, type Campaigns } from '../../lib/bulkbuy';
 import { jstDate, localDate, localMonthDayTime } from '../../lib/dates';
 import { lowestState, saleClock, saleEnded } from '../../lib/deals';
 import { isWorkId } from '../../lib/ids';
@@ -22,12 +23,14 @@ interface PickerProps {
   selected: readonly string[];
   manual: readonly string[];
   nowMs: number;
+  /** 存著的合購活動；還沒讀到是 null。 */
+  campaigns: Campaigns | null;
   onAdd: (ids: readonly string[]) => void;
   onRemove: (id: string) => void;
   onManual: (id: string) => void;
 }
 
-export function WorkPicker({ data, lookups, selected, manual, nowMs, onAdd, onRemove, onManual }: PickerProps) {
+export function WorkPicker({ data, lookups, selected, manual, nowMs, campaigns, onAdd, onRemove, onManual }: PickerProps) {
   const [source, setSource] = useState<Source>('all');
   const [filter, setFilter] = useState<WorkFilter>(NO_FILTER);
   const full = selected.length >= MAX_PLAN_WORKS;
@@ -44,13 +47,14 @@ export function WorkPicker({ data, lookups, selected, manual, nowMs, onAdd, onRe
     return ids[source].map((id): PickerWork => {
       const view = views.get(id)!;
       return {
-        ...toListedWork({ ...view, addedAt: data.items.get(id)?.addedAt }, data.settings, nowMs),
+        ...toListedWork({ ...view, addedAt: data.items.get(id)?.addedAt }, data.settings, nowMs, campaigns),
         view,
         inCart: cart.has(id),
       };
     });
-  }, [data, views, ids, source, nowMs]);
+  }, [data, views, ids, source, nowMs, campaigns]);
   const list = useMemo(() => applyWorkFilter(works, filter), [works, filter]);
+  const bulkbuy = useMemo(() => groupByBulkbuy(works), [works]);
 
   const cartLeft = ids.cart.filter((id) => !selected.includes(id));
   const sources: { source: Source; label: string }[] = [
@@ -95,12 +99,12 @@ export function WorkPicker({ data, lookups, selected, manual, nowMs, onAdd, onRe
           onSubmit={(id) => {
             // 切回「全部」並清掉篩選：不然看不到剛加的那件
             setSource('all');
-            setFilter((f) => ({ ...f, query: '', lowestOnly: false }));
+            setFilter((f) => ({ ...f, query: '', lowestOnly: false, bulkbuy: undefined }));
             onManual(id);
           }}
         />
       </div>
-      <WorkFilterBar value={filter} onChange={setFilter} total={ids[source].length} result={list} className="px-4 pt-3" />
+      <WorkFilterBar value={filter} onChange={setFilter} total={ids[source].length} result={list} bulkbuy={bulkbuy} className="px-4 pt-3" />
 
       {list.works.length > 0 ? (
         <CoverGrid works={list.works} selected={selected} full={full} nowMs={nowMs} onAdd={onAdd} onRemove={onRemove} />

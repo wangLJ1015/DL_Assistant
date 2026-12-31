@@ -7,7 +7,7 @@ export const MANIFEST_HOST_PERMISSIONS = ['https://www.dlsite.com/*', 'https://d
 
 export const MANIFEST_CSP =
   "default-src 'self'; script-src 'self'; object-src 'none'; img-src 'self' https://img.dlsite.jp data:; " +
-  "connect-src 'self' https://www.dlsite.com/maniax/product/info/ajax https://dlwatcher.com/product/; " +
+  "connect-src 'self' https://www.dlsite.com/maniax/product/info/ajax https://www.dlsite.com/maniax/api/=/product.json https://dlwatcher.com/product/; " +
   "style-src 'self'; font-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 
 /**

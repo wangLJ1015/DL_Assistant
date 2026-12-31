@@ -16,7 +16,7 @@ afterEach(() => {
 
 describe('endpoint whitelist', () => {
   it('is locked by snapshot (adding an endpoint must update this test)', () => {
-    expect(ENDPOINT_KEYS).toEqual(['productInfo', 'couponList', 'dlwatcher']);
+    expect(ENDPOINT_KEYS).toEqual(['productInfo', 'productDetail', 'couponList', 'dlwatcher']);
     expect(describeEndpoints()).toMatchSnapshot();
   });
 });
@@ -107,6 +107,61 @@ describe('assertAllowed: behaviour', () => {
 
   it('dlwatcher accepts a work json', () => {
     expect(() => assertAllowed('dlwatcher', 'https://dlwatcher.com/product/RJ01014447.json')).not.toThrow();
+  });
+});
+
+describe('assertAllowed: productDetail (v0.42)', () => {
+  const DETAIL = 'https://www.dlsite.com/maniax/api/=/product.json';
+  it.each([
+    DETAIL, // 沒有參數
+    `${DETAIL}?`,
+    `${DETAIL}?workno=`,
+    `${DETAIL}?workno=RJ1`,
+    `${DETAIL}?workno=RJ01014447,RJ123456`,
+    `${DETAIL}?workno=set20261225winter`,
+    `${DETAIL}?workno=__proto__`,
+    `${DETAIL}?workno=RJ01014447&workno=RJ123456`,
+    `${DETAIL}?workno=RJ01014447&workno=RJ01014447`,
+    `${DETAIL}?workno=RJ01014447&x=1`,
+    `${DETAIL}?WORKNO=RJ01014447`,
+    `${DETAIL}?product_id=RJ01014447`,
+    `${DETAIL}?workno=RJ01014447#`,
+    `${DETAIL}?workno=RJ01014447#x`,
+    `${DETAIL}/?workno=RJ01014447`,
+    `${DETAIL}x?workno=RJ01014447`,
+    'https://www.dlsite.com/maniax/api/product.json?workno=RJ01014447',
+    'https://www.dlsite.com/maniax/api/=/products.json?workno=RJ01014447',
+    'https://www.dlsite.com/maniax/api/%3D/product.json?workno=RJ01014447',
+    'https://www.dlsite.com/maniax/api/=/../=/../../product.json?workno=RJ01014447',
+    'https://www.dlsite.com/home/api/=/product.json?workno=RJ01014447',
+    'https://www.dlsite.com/maniax/product/info/ajax?product_id=RJ01014447&cdn_cache_min=1',
+    'https://www.dlsite.com/home/mypage/coupon?workno=RJ01014447',
+    'http://www.dlsite.com/maniax/api/=/product.json?workno=RJ01014447',
+    'https://a:b@www.dlsite.com/maniax/api/=/product.json?workno=RJ01014447',
+    'https://www.dlsite.com.evil.example/maniax/api/=/product.json?workno=RJ01014447',
+  ])('rejects %s', (url) => {
+    expect(() => assertAllowed('productDetail', url)).toThrow();
+  });
+  it('accepts one valid work id', () => {
+    expect(assertAllowed('productDetail', `${DETAIL}?workno=RJ433581`).href).toBe(`${DETAIL}?workno=RJ433581`);
+  });
+  it('only runs in the service worker, with no cookies, no redirect and no referrer', async () => {
+    const f = vi.fn(async () => new Response('[]', { status: 200 }));
+    vi.stubGlobal('fetch', f);
+    for (const env of [PAGE_ENV, EXT_PAGE_ENV]) {
+      __setRuntimeEnvForTest(() => env);
+      await expect(apiGet('productDetail', { id: 'RJ433581' })).rejects.toThrow('service worker');
+    }
+    __setRuntimeEnvForTest(() => SW_ENV);
+    await expect(apiGet('productDetail', { id: 'RJ433581&x=1' })).rejects.toThrow();
+    expect(f).not.toHaveBeenCalled();
+    expect(await apiGet('productDetail', { id: 'RJ433581' })).toEqual({ ok: true, status: 200, text: '[]' });
+    expect(f.mock.calls).toEqual([
+      [
+        `${DETAIL}?workno=RJ433581`,
+        { method: 'GET', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: expect.any(AbortSignal) },
+      ],
+    ]);
   });
 });
 

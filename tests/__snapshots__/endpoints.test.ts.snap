@@ -30,6 +30,21 @@ exports[`endpoint whitelist > is locked by snapshot (adding an endpoint must upd
     "params": [],
     "path": "/^\\/product\\/(RJ|RE|BJ|VJ)(\\d{6}|\\d{8})\\.json$/",
   },
+  "productDetail": {
+    "callerEnv": "serviceWorker",
+    "init": {
+      "credentials": "omit",
+      "method": "GET",
+      "redirect": "error",
+      "referrerPolicy": "no-referrer",
+    },
+    "maxBytes": 1048576,
+    "origin": "https://www.dlsite.com",
+    "params": [
+      "workno",
+    ],
+    "path": "/maniax/api/=/product.json",
+  },
   "productInfo": {
     "callerEnv": "serviceWorker",
     "init": {

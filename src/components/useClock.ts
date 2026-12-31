@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 
-/** 顯示用的「現在」：每分鐘更新一次，切回這個分頁、按鍵或點擊時也更新。試算用的時間另外算，才不會一直重算。 */
-export function useClock(): number {
+/**
+ * 顯示用的「現在」：每分鐘更新一次，切回這個分頁、按鍵或點擊時也更新。試算用的時間另外算，才不會一直重算。
+ * `nextChange`：畫面下一次要改變的時間（合購活動開始、結束），到了就更新，不用等下一分鐘。
+ */
+export function useClock(nextChange?: (nowMs: number) => number | undefined): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     // 不到 1 秒就不更新
@@ -17,6 +20,7 @@ export function useClock(): number {
       document.removeEventListener('keydown', tick, true);
     };
   }, []);
+  useWakeAt(nextChange?.(now), now, setNow);
   return now;
 }
 

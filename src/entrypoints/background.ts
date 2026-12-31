@@ -1,6 +1,7 @@
 import '../lib/zod-setup';
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
+import { deleteEndedCampaigns } from '../lib/bulkbuy-sync';
 import { handleContentMessage } from '../lib/content-handlers';
 import { handleContextMenuClick, installContextMenu } from '../lib/context-menu';
 import { clearCoupons, deleteExpiredCoupons, setCouponReserved, syncCouponsNow } from '../lib/coupons/sync';
@@ -55,6 +56,8 @@ export default defineBackground(() => {
 
   // §5.4：刪掉已經過期的券。
   void deleteExpiredCoupons().catch(logError('刪除過期的券失敗'));
+  // §4.2：刪掉已經結束、也沒有作品帶著代號的合購活動。
+  void deleteEndedCampaigns().catch(logError('刪除結束的合購活動失敗'));
 
   // §4.1：所有監聽器在最上層同步註冊。
   // onStartup：瀏覽器啟動時喚醒 service worker，讓鎖定不必等到第一則訊息才生效。

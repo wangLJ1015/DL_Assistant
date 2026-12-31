@@ -1,4 +1,5 @@
-// F7、F15：作品清單的搜尋、「只看史低」與排序。篩選與排序的規則在 lib/work-list.ts。
+// F7、F15：作品清單的搜尋、「只看史低」、合購活動與排序。篩選與排序的規則在 lib/work-list.ts。
+import { offerText, type BulkbuyGroup } from '../lib/bulkbuy';
 import {
   SORT_OPTIONS,
   sortKeyOf,
@@ -18,11 +19,15 @@ interface Props {
   result: WorkListResult<unknown>;
   /** 排序選單的選項。 */
   sortOptions?: readonly SortOption[];
+  /** 清單裡（篩選前）的合購活動；沒有就不顯示「合購」選單。 */
+  bulkbuy: readonly BulkbuyGroup<unknown>[];
   className?: string;
 }
 
-export function WorkFilterBar({ value, onChange, total, result, sortOptions = SORT_OPTIONS, className = '' }: Props) {
-  const filtered = value.query.trim() !== '' || value.lowestOnly;
+export function WorkFilterBar({ value, onChange, total, result, sortOptions = SORT_OPTIONS, bulkbuy, className = '' }: Props) {
+  // 選的活動已經結束或不在清單裡：當成全部作品（和 applyWorkFilter() 的判斷相同）
+  const campaign = bulkbuy.some((g) => g.key === value.bulkbuy) ? value.bulkbuy : undefined;
+  const filtered = value.query.trim() !== '' || value.lowestOnly || campaign !== undefined;
   const notes = [
     filtered ? `符合 ${result.works.length}／${total} 件` : `共 ${total} 件`,
     ...(result.similar ? ['沒有完全符合的，列出相近的'] : []),
@@ -49,6 +54,24 @@ export function WorkFilterBar({ value, onChange, total, result, sortOptions = SO
         />
         只看現價是史低
       </label>
+      {bulkbuy.length > 0 && (
+        <label className="flex max-w-full items-center gap-1.5 text-xs whitespace-nowrap text-ink-soft">
+          合購
+          <select
+            className={`${FIELD} max-w-52 min-w-0 px-2 py-1.5`}
+            value={campaign ?? ''}
+            data-testid="filter-bulkbuy"
+            onChange={(e) => onChange({ ...value, bulkbuy: e.target.value || undefined })}
+          >
+            <option value="">全部作品</option>
+            {bulkbuy.map((g) => (
+              <option key={g.key} value={g.key}>
+                {g.offer ? offerText(g.offer) : '有合購活動'}（{g.works.length} 件）
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="flex items-center gap-1.5 text-xs whitespace-nowrap text-ink-soft">
         排序
         <select

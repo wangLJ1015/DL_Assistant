@@ -5,6 +5,9 @@ import { z } from 'zod';
 import { isoToMs, nowIso } from './dates';
 import {
   backoffSchema,
+  BULKBUY_MAX_CAMPAIGNS,
+  bulkbuyCampaignSchema,
+  type BulkbuyCampaign,
   dailyAutoAddSchema,
   dlwatcherHealthSchema,
   queuesSchema,
@@ -64,6 +67,7 @@ export const STORAGE_KEYS = {
   couponSync: 'couponSync',
   lastManualSyncAt: 'lastManualSyncAt',
   exchangeRate: 'exchangeRate',
+  bulkbuyCampaigns: 'bulkbuyCampaigns',
 } as const;
 
 /** storage 讀回的陣列逐筆驗證，失敗的丟棄；以作品編號為 key 放進 Map（§3.2.3）。 */
@@ -126,6 +130,19 @@ export async function readExchangeRate(): Promise<ExchangeRate | undefined> {
   const got = await browser.storage.local.get(STORAGE_KEYS.exchangeRate);
   const r = exchangeRateSchema.safeParse(got[STORAGE_KEYS.exchangeRate]);
   return r.success ? r.data : undefined;
+}
+
+/** 合購活動（§5.3，v0.42），以活動代號為 key。逐筆驗證，不符的丟棄（下次查價時會再讀一次）。 */
+export async function readBulkbuyCampaigns(): Promise<Map<string, BulkbuyCampaign>> {
+  const got = await browser.storage.local.get(STORAGE_KEYS.bulkbuyCampaigns);
+  const raw: unknown = got[STORAGE_KEYS.bulkbuyCampaigns];
+  const out = new Map<string, BulkbuyCampaign>();
+  if (!Array.isArray(raw)) return out;
+  for (const v of raw.slice(-BULKBUY_MAX_CAMPAIGNS)) {
+    const r = bulkbuyCampaignSchema.safeParse(v);
+    if (r.success) out.set(r.data.key, r.data);
+  }
+  return out;
 }
 
 /** 今天（JST）的自動新增計數；日期不同或資料不符時從 0 開始。 */
@@ -344,6 +361,7 @@ export interface StorePatch {
   couponSync?: CouponSyncState;
   lastManualSyncAt?: string;
   exchangeRate?: ExchangeRate;
+  bulkbuyCampaigns?: Map<string, BulkbuyCampaign>;
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -371,6 +389,8 @@ export async function writeStore(patch: StorePatch): Promise<void> {
   if (patch.couponSync) out[STORAGE_KEYS.couponSync] = patch.couponSync;
   if (patch.lastManualSyncAt) out[STORAGE_KEYS.lastManualSyncAt] = patch.lastManualSyncAt;
   if (patch.exchangeRate) out[STORAGE_KEYS.exchangeRate] = patch.exchangeRate;
+  // 最近讀過的放在最後面，超過上限時丟掉最久沒讀的
+  if (patch.bulkbuyCampaigns) out[STORAGE_KEYS.bulkbuyCampaigns] = [...patch.bulkbuyCampaigns.values()].slice(-BULKBUY_MAX_CAMPAIGNS);
   if (Object.keys(out).length > 0) await browser.storage.local.set(out);
 }
 
