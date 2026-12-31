@@ -5,7 +5,8 @@
 // 用 Node 內建功能透過 CDP（--remote-debugging-pipe）驅動 Chrome，不需要 puppeteer。
 // - 使用臨時的 user-data-dir（結束後刪除），不碰你平常的 Chrome 資料，也沒有任何登入狀態。
 // - Chrome 137 起正式版不支援 --load-extension，改用 CDP 的 Extensions.loadUnpacked。
-// - 會實際呼叫一次 DLsite 商品 API（查 RJ01014447 的現價）。其他對外請求一律由 CDP 攔截，不會送出。
+// - 會實際呼叫一次 DLsite 商品 API（查 RJ01014447 的現價）、一次作品資料 API（合購活動，v0.42）與一次 DLWatcher。
+//   其他對外請求一律由 CDP 攔截或被 CSP 擋下，不會送出。
 // 環境變數：CHROME_PATH（預設 C:\Program Files\Google\Chrome\Application\chrome.exe）、HEADLESS=0 顯示視窗。
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -373,6 +374,97 @@ async function main() {
       evaluate(cdp, sw, `fetch('https://www.dlsite.com/home/').then(() => 'allowed', (e) => 'blocked: ' + e.message)`),
     );
     record('CSP connect-src 也擋住 service worker 對白名單外路徑的請求', String(swFetch).startsWith('blocked'), String(swFetch));
+
+    // ---- §5.1 作品資料 API（v0.42）：CSP 的路徑含 `=`，由 background 真的送出一次 ----
+    // 在快照裡放一個假的活動代號，讓查價佇列自己去讀。真的回應沒有這個活動，要當成讀不到（failures 1，而且不是連不上）；
+    // 另外核對真的回應還有用到的欄位（沒有正式文件，改版時這裡會先發現）
+    const DETAIL = `https://www.dlsite.com/maniax/api/=/product.json?workno=${TEST_WORK}`;
+    const PROBE = 'verify-m1-probe';
+    const net = new Map<string, { url: string; headers: Json; status?: number; type?: string }>();
+    const wire = new Map<string, Json>();
+    cdp.on((e) => {
+      if (e.sessionId !== sw) return;
+      const id = String(e.params.requestId);
+      if (e.method === 'Network.requestWillBeSent') {
+        const req = e.params.request as { url: string; headers: Json };
+        net.set(id, { url: req.url, headers: req.headers });
+      }
+      // requestWillBeSent 的標頭是預先列出的（會有空的 Referer），實際送出的在 ExtraInfo
+      if (e.method === 'Network.requestWillBeSentExtraInfo') wire.set(id, e.params.headers as Json);
+      if (e.method === 'Network.responseReceived') {
+        const res = e.params.response as { status: number; mimeType: string };
+        const n = net.get(id);
+        if (n) Object.assign(n, { status: res.status, type: res.mimeType });
+      }
+    });
+    await cdp.send('Network.enable', {}, sw);
+    const campaign = await expectProblems(async () => {
+      await evaluate(
+        cdp,
+        sw,
+        `chrome.storage.local.get('snapshots').then((r) => chrome.storage.local.set({ snapshots: r.snapshots.map((s) => (s.id === '${TEST_WORK}' ? { ...s, bulkbuyKey: '${PROBE}' } : s)) })).then(() => chrome.alarms.create('drain', { when: Date.now() + 50 })).then(() => true)`,
+      );
+      return poll(
+        async () =>
+          ((await evaluate(cdp, sw, `chrome.storage.local.get('bulkbuyCampaigns').then((r) => r.bulkbuyCampaigns?.[0] ?? null)`)) as {
+            key: string;
+            failures: number;
+            busy?: boolean;
+          } | null) ?? undefined,
+        30_000,
+        'product detail',
+      ).catch(() => null);
+    });
+    const [detailId] = [...net].find(([, n]) => n.url.includes('/api/')) ?? [];
+    const details = [...net.values()].filter((n) => n.url.includes('/api/'));
+    const body = detailId
+      ? await cdp.send('Network.getResponseBody', { requestId: detailId }, sw).then(
+          (r) => JSON.parse(String(r.body)) as Record<string, unknown>[],
+          () => [],
+        )
+      : [];
+    const FIELDS = {
+      workno: ['string'],
+      is_bulkbuy: ['boolean'],
+      bulkbuy_key: ['string', 'null'],
+      bulkbuy_per_items: ['number'],
+      bulkbuy_discount_rate: ['number'],
+      bulkbuy_start: ['string', 'null'],
+      bulkbuy_end: ['string', 'null'],
+    };
+    const typeOf = (v: unknown) => (v === null ? 'null' : typeof v);
+    const wrongFields = Object.entries(FIELDS).filter(([k, types]) => !types.includes(typeOf(body[0]?.[k])));
+    const sentNames = Object.keys((detailId && wire.get(detailId)) || {}).map((h) => h.toLowerCase());
+    const listedReferer = details[0]?.headers.Referer ?? '';
+    record(
+      '作品資料 API：background 送得出去（CSP 接受含 = 的路徑），真的回應還有用到的欄位，不帶 Cookie 與 Referer（§5.1）',
+      details.length === 1 &&
+        details[0]!.url === DETAIL &&
+        details[0]!.status === 200 &&
+        sentNames.includes('user-agent') &&
+        !sentNames.includes('cookie') &&
+        !sentNames.includes('referer') &&
+        listedReferer === '' &&
+        campaign?.key === PROBE &&
+        campaign.failures === 1 &&
+        campaign.busy === undefined &&
+        body.length === 1 &&
+        body[0]!.workno === TEST_WORK &&
+        wrongFields.length === 0,
+      `${details.map((d) => `${d.status ?? '沒有回應'} ${d.type ?? ''} ${d.url}`).join(' | ') || '沒有送出'}；${JSON.stringify(campaign)}；欄位 ${wrongFields.map(([k]) => `${k} 不符`).join('、') || '都在'}；回應 ${body.length} 筆 ${String(body[0]?.workno)}；標頭 ${sentNames.join()}；預先列出的 Referer ${JSON.stringify(listedReferer)}`,
+    );
+    const near = await expectProblems(() =>
+      evaluate(
+        cdp,
+        sw,
+        `Promise.all(['/maniax/api/=/products.json', '/maniax/api/=/product.json/x', '/maniax/api/=/', '/home/api/=/product.json'].map((p) => fetch('https://www.dlsite.com' + p, { credentials: 'omit' }).then(() => 'allowed ' + p, () => 'blocked')))`,
+      ),
+    );
+    record(
+      'CSP 只放行這一個完整路徑，相近的路徑照樣擋住',
+      (near as string[]).every((r) => r === 'blocked'),
+      (near as string[]).join('、'),
+    );
 
     // ---- §4.2 setAccessLevel：content script 呼叫 storage.local 會失敗 ----
     const { targetId: dlTarget } = (await cdp.send('Target.createTarget', { url: 'about:blank' })) as { targetId: string };

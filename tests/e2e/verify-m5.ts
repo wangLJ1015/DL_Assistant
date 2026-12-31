@@ -20,6 +20,8 @@ const PRODUCT = JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/product-info-
   string,
   unknown
 >;
+// 沒有合購活動：fixture 裡的代號會多觸發一次作品資料 API（verify-m13.ts 驗證）
+Object.assign(PRODUCT.RJ01014447 as object, { bulkbuy_key: null });
 const DLW = readFileSync(join(ROOT, 'tests/fixtures/dlwatcher-RJ01014447.json'), 'utf8');
 
 const results: { name: string; ok: boolean; detail: string }[] = [];

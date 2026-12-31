@@ -4,6 +4,7 @@ import { isAtLowest, lowestState, saleClock, saleEnded } from '../src/lib/deals'
 import { summarizeLowest } from '../src/lib/history';
 import { defaultSettings, type HistoryRecord, type PriceLogEntry, type PriceSnapshot } from '../src/lib/models';
 import {
+  activeBulkbuy,
   applyWorkFilter,
   nextColumnOrder,
   NO_FILTER,
@@ -137,6 +138,7 @@ const work = (id: string, over: Partial<ListedWork> = {}): ListedWork => ({
   aboveLowest: 0,
   discountEnd: undefined,
   atLowest: false,
+  bulkbuy: undefined,
   ...over,
 });
 const ids = (works: readonly ListedWork[]) => works.map((w) => w.id).join('');
@@ -215,6 +217,58 @@ describe('applyWorkFilter', () => {
   });
   it('lowest-only does not turn exact matches into similar ones', () => {
     expect(run({ query: '猫カフェ', lowestOnly: true })).toEqual({ ids: '', similar: false, unsortable: 0 });
+  });
+});
+
+describe('bulkbuy campaigns (v0.42)', () => {
+  const offer = { minItems: 4, discountRate: 70, startsAt: at(-5), endsAt: at(7) };
+  const campaigns = new Map([['set1', { key: 'set1', offer, checkedAt: at(-1), failures: 0 }]]);
+  const source = (over: Partial<PriceSnapshot>, paused = false) => ({
+    id: ID,
+    title: 'x',
+    addedAt: at(-3),
+    snapshot: snap(over),
+    history: undefined,
+    log: [],
+    paused,
+  });
+  it('toListedWork: only while the campaign runs; nothing until the campaigns are loaded', () => {
+    const key = (nowMs: number, c?: typeof campaigns | null) =>
+      toListedWork(source({ bulkbuyKey: 'set1' }), defaultSettings(), nowMs, c).bulkbuy?.key;
+    expect([key(NOW, campaigns), key(NOW + 7 * 86_400_000, campaigns), key(NOW), key(NOW, null)]).toEqual([
+      'set1',
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(toListedWork(source({ bulkbuyKey: 'new' }, true), defaultSettings(), NOW, campaigns).bulkbuy).toBeUndefined();
+    expect(toListedWork(source({ bulkbuyKey: 'new' }), defaultSettings(), NOW, campaigns).bulkbuy).toEqual({
+      key: 'new',
+      offer: undefined,
+    });
+  });
+
+  const inSet = { key: 'set1', offer };
+  const works = [
+    work('1', { title: '夜更かしラジオ', atLowest: true, price: 300, bulkbuy: inSet }),
+    work('2', { title: '夜更かし猫カフェ', price: 800, bulkbuy: inSet }),
+    work('3', { title: '雨の図書館', atLowest: true, price: 200 }),
+    work('4', { title: '夜更かしの図書館', atLowest: true, price: 900, bulkbuy: { key: 'set2', offer: undefined } }),
+  ];
+  const run = (over: Partial<typeof NO_FILTER>) => ids(applyWorkFilter(works, { ...NO_FILTER, bulkbuy: 'set1', ...over }).works);
+  it('combines with search, lowest-only, and sorting', () => {
+    expect(run({})).toBe('12');
+    expect(run({ order: 'price-desc' })).toBe('21');
+    expect(run({ query: '夜更かし', lowestOnly: true })).toBe('1');
+    expect(run({ query: '雨' })).toBe('');
+    expect(run({ bulkbuy: 'set2' })).toBe('4');
+  });
+  it('goes back to every work when the campaign ends or none of its works are left', () => {
+    const ended = works.map((w) => ({ ...w, bulkbuy: undefined }));
+    expect(activeBulkbuy(works, { ...NO_FILTER, bulkbuy: 'set1' })).toBe('set1');
+    expect(activeBulkbuy(ended, { ...NO_FILTER, bulkbuy: 'set1' })).toBeUndefined();
+    expect(ids(applyWorkFilter(ended, { ...NO_FILTER, bulkbuy: 'set1' }).works)).toBe('1234');
+    expect(ids(applyWorkFilter(ended, { ...NO_FILTER, bulkbuy: 'set1', lowestOnly: true }).works)).toBe('134');
   });
 });
 

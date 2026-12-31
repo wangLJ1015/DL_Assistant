@@ -1,6 +1,6 @@
 // §2 F7、§6.2 儀表板：追蹤清單表格＋單一作品的走勢圖＋等待建議＋最近的通知。
 // 擴充功能頁面直接讀 storage（§4.2），寫入一律送訊息給 background。
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
 import { CouponPanel } from '../../components/CouponPanel';
 import { ExportButton } from '../../components/ExportButton';
@@ -8,10 +8,11 @@ import { Money, RateNote, useRate } from '../../components/Money';
 import { Logo } from '../../components/Logo';
 import { ThemeSwitch } from '../../components/Theme';
 import { BUTTON, BUTTON_QUIET, CARD, PAGE } from '../../components/ui';
-import { useClock } from '../../components/useClock';
+import { useBulkbuyClock } from '../../components/useBulkbuy';
 import { WorkFilterBar } from '../../components/WorkFilterBar';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
+import { bulkbuyLabel, bulkbuyText, groupByBulkbuy, type BulkbuyGroup } from '../../lib/bulkbuy';
 import type { ExtMessage } from '../../lib/messages';
 import {
   NOT_FOUND_SUGGEST_REMOVE,
@@ -229,8 +230,8 @@ export function App() {
 
   const filter = useNotificationFilter(data?.recent ?? []);
   const [listFilter, setListFilter] = useState<WorkFilter>(NO_FILTER);
-  // 頁面一直開著時，特價也會截止：標示與摘要數字要跟著時間變
-  const nowMs = useClock();
+  // 頁面一直開著時，特價與合購活動也會截止：標示與摘要數字要跟著時間變
+  const { campaigns, nowMs } = useBulkbuyClock();
 
   const run = useCallback(async (id: string, msg: ExtMessage) => {
     setBusy((s) => new Set(s).add(id));
@@ -264,14 +265,24 @@ export function App() {
     if (!data) return null;
     return rows.map((r) => ({
       ...toListedWork(
-        { id: r.item.id, title: r.item.title, addedAt: r.item.addedAt, snapshot: r.snap, history: r.history, log: r.log },
+        {
+          id: r.item.id,
+          title: r.item.title,
+          addedAt: r.item.addedAt,
+          snapshot: r.snap,
+          history: r.history,
+          log: r.log,
+          paused: r.item.paused,
+        },
         data.settings,
         nowMs,
+        campaigns,
       ),
       row: r,
     }));
-  }, [data, rows, nowMs]);
+  }, [data, rows, nowMs, campaigns]);
   const list = useMemo(() => works && applyWorkFilter(works, listFilter), [works, listFilter]);
+  const bulkbuy = useMemo(() => groupByBulkbuy(works ?? []), [works]);
 
   // 被篩掉的那一列也不用算走勢
   const selectedRow = list?.works.find((w) => w.id === selected)?.row;
@@ -347,10 +358,12 @@ export function App() {
             total={rows.length}
             result={list}
             sortOptions={TABLE_SORT_OPTIONS}
+            bulkbuy={bulkbuy}
             className="mb-3"
           />
+          <BulkbuyLines groups={bulkbuy} selected={listFilter.bulkbuy} onSelect={(key) => setListFilter((f) => ({ ...f, bulkbuy: key }))} />
           {list.works.length === 0 ? (
-            <NoMatch onClear={() => setListFilter((f) => ({ ...f, query: '', lowestOnly: false }))} />
+            <NoMatch onClear={() => setListFilter((f) => ({ ...f, query: '', lowestOnly: false, bulkbuy: undefined }))} />
           ) : (
             // relative：表格裡的 sr-only 是絕對定位，沒有這個會跑出捲動區，窄視窗時整頁跟著左右捲
             <div className={`${CARD} @container relative overflow-x-auto`}>
@@ -373,12 +386,14 @@ export function App() {
                   </tr>
                 </thead>
                 <tbody>
-                  {list.works.map(({ row: r }) => (
+                  {list.works.map(({ row: r, bulkbuy: b }) => (
                     <Row
                       key={r.item.id}
                       r={r}
                       settings={data.settings}
                       nowMs={saleClock(r.snap, nowMs)}
+                      bulkbuyLabel={b && bulkbuyLabel(b)}
+                      bulkbuyText={b && bulkbuyText(b)}
                       busy={busy.has(r.item.id)}
                       trend={selected === r.item.id ? trend : null}
                       onToggle={toggle}
@@ -432,6 +447,46 @@ function Summary({ data, nowMs }: { data: Data; nowMs: number }) {
         </div>
       ))}
     </dl>
+  );
+}
+
+/** 表格上方最多列幾個合購活動；通常只有一個，其他的用「合購」選單篩選。 */
+const BULKBUY_LINES = 5;
+
+/** 清單裡的合購活動，一個一行（v0.42）：每一列只放短標籤，完整內容寫在這裡一次。 */
+function BulkbuyLines({
+  groups,
+  selected,
+  onSelect,
+}: {
+  groups: readonly BulkbuyGroup<unknown>[];
+  selected: string | undefined;
+  onSelect: (key: string | undefined) => void;
+}) {
+  const textId = useId();
+  if (groups.length === 0) return null;
+  return (
+    <ul className="mb-3 space-y-1.5" aria-label="合購活動" data-testid="bulkbuy-lines">
+      {groups.slice(0, BULKBUY_LINES).map((g, i) => (
+        <li key={g.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-accent-soft px-4 py-2 text-sm">
+          <span id={`${textId}-${i}`}>
+            {bulkbuyText(g)}（清單裡有 {g.works.length} 件）
+          </span>
+          {/* 每一行的按鈕同名：用同一行的文字說明是哪一個活動。活動代號是外部字串，id 用序號 */}
+          <button
+            type="button"
+            aria-describedby={`${textId}-${i}`}
+            className="text-xs whitespace-nowrap text-accent underline"
+            onClick={() => onSelect(selected === g.key ? undefined : g.key)}
+          >
+            {selected === g.key ? '顯示全部作品' : '只看這些作品'}
+          </button>
+        </li>
+      ))}
+      {groups.length > BULKBUY_LINES && (
+        <li className="px-4 text-xs text-ink-muted">另外還有 {groups.length - BULKBUY_LINES} 個合購活動，用上面的「合購」選單篩選。</li>
+      )}
+    </ul>
   );
 }
 
@@ -498,6 +553,9 @@ interface RowProps {
   settings: Settings;
   /** saleClock()：只用來判斷特價截止了沒有。 */
   nowMs: number;
+  /** 合購活動的短標籤與完整說明；用字串傳，memo 才有用。 */
+  bulkbuyLabel: string | undefined;
+  bulkbuyText: string | undefined;
   busy: boolean;
   /** 這一列展開時的走勢；沒有展開是 null。 */
   trend: Trend | null;
@@ -506,7 +564,7 @@ interface RowProps {
   onError: (reason: string) => void;
 }
 
-const Row = memo(function Row({ r, settings, nowMs, busy, trend, onToggle, onAction, onError }: RowProps) {
+const Row = memo(function Row({ r, settings, nowMs, bulkbuyLabel, bulkbuyText, busy, trend, onToggle, onAction, onError }: RowProps) {
   const selected = trend !== null;
   const { item, snap, history, log } = r;
   const onSale = snap ? isOnSale(snap, nowMs) : false;
@@ -601,6 +659,12 @@ const Row = memo(function Row({ r, settings, nowMs, busy, trend, onToggle, onAct
             <span className="rounded-full bg-sale-soft px-2 py-0.5 text-xs font-medium text-sale">{snap.discountRate}% OFF</span>
           ) : (
             <span className="text-ink-muted">—</span>
+          )}
+          {bulkbuyLabel && (
+            <span className="mt-1.5 block text-xs text-ink-soft" title={bulkbuyText} data-testid="bulkbuy">
+              <span aria-hidden="true">{bulkbuyLabel}</span>
+              <span className="sr-only">{bulkbuyText}</span>
+            </span>
           )}
         </td>
         <td className="px-2 py-3 xl:px-3">

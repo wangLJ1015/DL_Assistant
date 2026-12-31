@@ -100,7 +100,7 @@ export const priceSnapshotSchema = z
       .optional(),
     pointRate: z.number().int().min(0).max(100),
     couponFacts: couponFactsSchema,
-    /** 組合折扣活動（bulkbuy_key）：試算不計入，只提示。 */
+    /** 合購活動的代號（bulkbuy_key）；活動內容在 bulkbuyCampaigns。試算不計入，只提示。 */
     bulkbuyKey: z.string().min(1).max(100).optional(),
     /** 發行日（API 的 regist_date，v0.37）。日本時間的日期，顯示用 jstDate()。 */
     releasedAt: isoSchema.optional(),
@@ -114,6 +114,39 @@ export type PriceSnapshot = z.infer<typeof priceSnapshotSchema>;
 /** 1 日圓等於多少台幣（F11），由商品 API 的 currency_price 推算。範圍外的一定是資料有問題，不採用。 */
 export const exchangeRateSchema = z.object({ twdPerJpy: z.number().min(0.05).max(1), at: isoSchema }).strict();
 export type ExchangeRate = z.infer<typeof exchangeRateSchema>;
+
+// ---- 合購活動（§5.1、§5.3，v0.42）----
+
+export const BULKBUY_MAX_CAMPAIGNS = 50;
+
+export const bulkbuyCampaignSchema = z
+  .object({
+    /** bulkbuy_key。外部字串：只當 Map 的 key 與比對用，不放進網址。 */
+    key: z.string().min(1).max(100),
+    /** 讀到才有；沒有就只寫「有合購活動」。 */
+    offer: z
+      .object({
+        minItems: z.number().int().min(2).max(99),
+        discountRate: z.number().int().min(1).max(99),
+        startsAt: isoSchema,
+        /** 不含：這個時間起就結束了。 */
+        endsAt: isoSchema,
+      })
+      .strict()
+      .refine((o) => o.startsAt < o.endsAt)
+      .optional(),
+    /** 最近一次請求的時間。 */
+    checkedAt: isoSchema,
+    /** 連續失敗次數，成功歸零。 */
+    failures: z.number().int().min(0).max(10_000),
+    /** 失敗後，這個時間之前不再請求。 */
+    nextTryAt: isoSchema.optional(),
+    /** 最近一次失敗是 429、5xx 或連不上：`nextTryAt` 之前，這一輪剩下的代號也不送（§3.1）。 */
+    busy: z.literal(true).optional(),
+  })
+  .strict();
+export type BulkbuyCampaign = z.infer<typeof bulkbuyCampaignSchema>;
+export type BulkbuyOffer = NonNullable<BulkbuyCampaign['offer']>;
 
 // ---- 持有的優惠券（§5.3、§5.4）----
 

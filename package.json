@@ -28,6 +28,7 @@
     "verify:m10": "node tests/e2e/verify-m10.ts",
     "verify:m11": "node tests/e2e/verify-m11.ts",
     "verify:m12": "node tests/e2e/verify-m12.ts",
+    "verify:m13": "node tests/e2e/verify-m13.ts",
     "check:all": "prettier --check . && eslint . && tsc --noEmit && vitest run && wxt build && node scripts/check-manifest.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

@@ -4,26 +4,28 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { HISTORY_NOTE_TEXT, lookupErrorText, period } from '../content/badge-text';
 import { SPARK_HEIGHT, SPARK_WIDTH, sparkPath } from '../content/spark';
+import { bulkbuyOf, bulkbuyText } from '../lib/bulkbuy';
 import { localDate, localMonthDayTime } from '../lib/dates';
 import { readPriceLog } from '../lib/db';
 import { reasonText, send, sendLookup } from '../lib/ext-client';
 import { ownLowest } from '../lib/history';
 import type { LookupReply } from '../lib/messages';
-import type { PriceLogEntry } from '../lib/models';
+import type { PriceLogEntry, TrackedItem } from '../lib/models';
 import { isOnSale } from '../lib/rules';
 import { readItems, STORAGE_KEYS } from '../lib/storage';
 import { Money } from './Money';
+import { useBulkbuyClock } from './useBulkbuy';
 import { WorkImage } from './WorkImage';
 import { WorkLink } from './WorkLink';
 
 type LookupOk = Extract<LookupReply, { ok: true }>;
 
-/** 這件作品是不是已經在追蹤清單裡（跟著 storage 更新）；還在讀取時是 undefined。 */
-export function useIsTracked(id: string): boolean | undefined {
-  const [tracked, setTracked] = useState<boolean>();
+/** 追蹤清單裡的這件作品（跟著 storage 更新）；沒有追蹤是 null，還在讀取時是 undefined。 */
+function useTrackedItem(id: string): TrackedItem | null | undefined {
+  const [item, setItem] = useState<TrackedItem | null>();
   useEffect(() => {
     let alive = true;
-    const load = () => void readItems().then((items) => alive && setTracked(items.has(id)));
+    const load = () => void readItems().then((items) => alive && setItem(items.get(id) ?? null));
     load();
     const onChanged = (changes: Record<string, unknown>, area: string) => {
       if (area === 'local' && STORAGE_KEYS.items in changes) load();
@@ -34,7 +36,13 @@ export function useIsTracked(id: string): boolean | undefined {
       browser.storage.onChanged.removeListener(onChanged);
     };
   }, [id]);
-  return tracked;
+  return item;
+}
+
+/** 這件作品是不是已經在追蹤清單裡；還在讀取時是 undefined。 */
+export function useIsTracked(id: string): boolean | undefined {
+  const item = useTrackedItem(id);
+  return item === undefined ? undefined : item !== null;
 }
 
 /** `auto`：打開就查（lookup.html：使用者剛按了右鍵選單或「看完整資料」）。popup 要按「查詢這個作品」才查。 */
@@ -88,6 +96,11 @@ function LookupResult({ id, r, log }: { id: string; r: LookupOk; log: PriceLogEn
   const onSale = isOnSale(s, Date.now());
   const own = ownLowest(log);
   const path = h ? sparkPath(h) : undefined;
+  // 合購活動（v0.42）：只用已經存著的內容，不為了臨時查詢去讀（§3.5）。
+  // 追蹤中的作品回覆的是本機的快照，暫停的可能是舊的：要傳實際有沒有暫停，還沒讀到之前先不寫（v0.43）
+  const { campaigns, nowMs } = useBulkbuyClock();
+  const item = useTrackedItem(id);
+  const bulkbuy = campaigns && item !== undefined ? bulkbuyOf(s, item?.paused === true, campaigns, nowMs) : undefined;
   return (
     <div data-testid="lookup-result" className="text-sm">
       <div className="flex gap-2">
@@ -121,6 +134,11 @@ function LookupResult({ id, r, log }: { id: string; r: LookupOk; log: PriceLogEn
         </div>
       </div>
 
+      {bulkbuy && (
+        <p className="mt-2 text-xs text-gray-600" data-testid="lookup-bulkbuy">
+          {bulkbuyText(bulkbuy)}
+        </p>
+      )}
       <div className="mt-2 space-y-0.5 text-xs text-gray-600" data-testid="lookup-lowest">
         {h?.lowest ? (
           <div>

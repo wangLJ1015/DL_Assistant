@@ -1,4 +1,5 @@
 // 追蹤清單的篩選與排序（F7 儀表板、F15 試算頁共用）。純函式。
+import { bulkbuyOf, type Bulkbuy, type Campaigns } from './bulkbuy';
 import { isAtLowest, lowestState } from './deals';
 import { summarizeLowest } from './history';
 import type { HistoryRecord, PriceLogEntry, PriceSnapshot, Settings } from './models';
@@ -25,6 +26,8 @@ export interface ListedWork {
   /** 特價的截止時間；沒有打折、截止時間不明或異常的沒有值。 */
   discountEnd: string | undefined;
   atLowest: boolean;
+  /** 目前的合購活動（v0.42）；沒有、還沒開始或已經結束的沒有值。 */
+  bulkbuy: Bulkbuy | undefined;
 }
 
 export interface WorkSource {
@@ -34,9 +37,11 @@ export interface WorkSource {
   snapshot: PriceSnapshot | undefined;
   history: HistoryRecord | undefined;
   log: readonly PriceLogEntry[];
+  paused?: boolean;
 }
 
-export function toListedWork(w: WorkSource, settings: Settings, nowMs: number): ListedWork {
+/** `campaigns`：存著的合購活動；還沒讀到時不給，就不顯示合購。 */
+export function toListedWork(w: WorkSource, settings: Settings, nowMs: number, campaigns?: Campaigns | null): ListedWork {
   const s = w.snapshot?.available ? w.snapshot : undefined;
   const onSale = s !== undefined && isOnSale(s, nowMs);
   const low = summarizeLowest(w.history, w.log, settings);
@@ -53,6 +58,7 @@ export function toListedWork(w: WorkSource, settings: Settings, nowMs: number): 
     aboveLowest: s && low.best && (state === 'above' || isAtLowest(state)) ? s.price - low.best.price : undefined,
     discountEnd: onSale && !s.discountEndStale ? s.discountEnd : undefined,
     atLowest: isAtLowest(state),
+    bulkbuy: campaigns ? bulkbuyOf(w.snapshot, w.paused === true, campaigns, nowMs) : undefined,
   };
 }
 
@@ -115,8 +121,14 @@ export interface WorkFilter {
   query: string;
   lowestOnly: boolean;
   order: SortOrder;
+  /** 只看這個合購活動（代號）的作品；undefined 是不限。 */
+  bulkbuy: string | undefined;
 }
-export const NO_FILTER: WorkFilter = { query: '', lowestOnly: false, order: 'added-desc' };
+export const NO_FILTER: WorkFilter = { query: '', lowestOnly: false, order: 'added-desc', bulkbuy: undefined };
+
+/** 實際生效的合購篩選：活動結束、或清單裡已經沒有它的作品時，恢復成全部作品（v0.42）。 */
+export const activeBulkbuy = (works: readonly ListedWork[], filter: WorkFilter): string | undefined =>
+  filter.bulkbuy !== undefined && works.some((w) => w.bulkbuy?.key === filter.bulkbuy) ? filter.bulkbuy : undefined;
 
 /** 按表格標題的排序按鈕：低到高 → 高到低 → 回到預設。目前用別的欄位排序時從低到高開始。 */
 export function nextColumnOrder(current: SortOrder, key: SortKey): SortOrder {
@@ -132,10 +144,11 @@ export interface WorkListResult<T> {
   unsortable: number;
 }
 
-/** 先找名稱再看史低：打錯字時「相近」的判斷才不會因為有沒有勾史低而不同。 */
+/** 先找名稱再看史低與合購：打錯字時「相近」的判斷才不會因為有沒有篩選而不同。 */
 export function applyWorkFilter<T extends ListedWork>(works: readonly T[], filter: WorkFilter): WorkListResult<T> {
   const { found, similar } = searchWorks(works, filter.query);
-  const kept = filter.lowestOnly ? found.filter((w) => w.atLowest) : found;
+  const key = activeBulkbuy(works, filter);
+  const kept = found.filter((w) => (!filter.lowestOnly || w.atLowest) && (key === undefined || w.bulkbuy?.key === key));
   const value = VALUE[sortKeyOf(filter.order)];
   return { works: sortWorks(kept, filter.order), similar, unsortable: kept.filter((w) => value(w) === undefined).length };
 }

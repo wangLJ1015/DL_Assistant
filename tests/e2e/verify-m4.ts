@@ -22,6 +22,8 @@ const PRODUCT = JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/product-info-
   string,
   Record<string, unknown>
 >;
+// 沒有合購活動：fixture 裡的代號會多觸發一次作品資料 API（verify-m13.ts 驗證）
+Object.assign(PRODUCT.RJ01014447 as object, { bulkbuy_key: null });
 
 const results: { name: string; ok: boolean; detail: string }[] = [];
 function record(name: string, ok: boolean, detail = '') {

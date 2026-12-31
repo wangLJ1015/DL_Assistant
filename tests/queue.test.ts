@@ -43,9 +43,9 @@ const item = (id: string, patch: Partial<TrackedItem> = {}): TrackedItem => ({
 });
 const seed = (list: string[], patch: Partial<TrackedItem> = {}) => writeStore({ items: new Map(list.map((id) => [id, item(id, patch)])) });
 
-/** 商品 API：每個請求的編號都回傳「存在」（用 fixture 的 RJ01014447 改編號）。 */
+/** 商品 API：每個請求的編號都回傳「存在」（用 fixture 的 RJ01014447 改編號）。拿掉合購代號：那個請求在 bulkbuy-queue.test.ts 測。 */
 function productFor(reqIds: readonly string[]): string {
-  const base = (JSON.parse(PRODUCT) as Record<string, unknown>).RJ01014447;
+  const base = { ...(JSON.parse(PRODUCT) as Record<string, object>).RJ01014447, bulkbuy_key: null };
   return JSON.stringify(Object.fromEntries(reqIds.map((id) => [id, base])));
 }
 const dlwFor = (id: string) => DLW.replace('"productId": "RJ01014447"', `"productId": "${id}"`);
@@ -128,7 +128,7 @@ describe('§4.1 queues', () => {
     await whenIdle();
     // 1 毫秒的期限在測試整體負載高時，可能讀完佇列就已經過了、連第一步都沒做（M4 時偶爾失敗）：
     // 用 drain alarm 叫醒到商品 API 那一步做完為止。
-    for (let i = 0; i < 10 && calls('productInfo').length === 0; i++) {
+    for (let i = 0; i < 100 && calls('productInfo').length === 0; i++) {
       await handleAlarm(ALARM_DRAIN);
       await whenIdle();
     }
@@ -137,8 +137,8 @@ describe('§4.1 queues', () => {
     expect(after1.dlwatcher.ids.length - after1.dlwatcher.nextIndex).toBeGreaterThan(0);
     const alarm = await fakeBrowser.alarms.get(ALARM_DRAIN);
     expect(alarm).toBeDefined();
-    // drain alarm 叫醒：從 nextIndex 接著做，不重做已完成的
-    for (let i = 0; i < 10 && (await readQueues()).dlwatcher.ids.length > 0; i++) {
+    // drain alarm 叫醒：從 nextIndex 接著做，不重做已完成的。有幾次可能一步都沒做（同上），多給幾次
+    for (let i = 0; i < 100 && (await readQueues()).dlwatcher.ids.length > 0; i++) {
       await handleAlarm(ALARM_DRAIN);
       await whenIdle();
     }

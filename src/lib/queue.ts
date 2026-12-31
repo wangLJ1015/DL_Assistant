@@ -3,6 +3,7 @@
 // 每處理完一件（一批）就寫回。每次喚醒最多處理 60 秒，還有剩就設 drain alarm 接著做。
 // 處理中每一步都把 drain alarm 往後推 30 秒：service worker 在中途被終止時，alarm 會把它叫醒接著做。
 import { browser } from 'wxt/browser';
+import { deleteEndedCampaigns, nextBulkbuyTarget, readBulkbuy, type BulkbuyTarget } from './bulkbuy-sync';
 import { checkExpiringCoupons } from './coupons/sync';
 import { isoToMs, msToIso, nowIso } from './dates';
 import { isDlwatcherActive } from './history';
@@ -56,14 +57,20 @@ const DEFAULT_TIMING = {
   networkRetryMaxMs: HOUR,
   /** 處理中發生非預期的例外：這麼久之後才再試（避免 drain alarm 每 30 秒重送同一個請求）。 */
   errorRetryMs: 5 * MIN,
+  /** 讀合購活動時自己這邊出錯（寫入失敗等）：這麼久之內不再試，否則每次叫到都會重送同一個請求。service worker 重新啟動後會再試。 */
+  bulkbuyErrorRetryMs: HOUR,
   /** chrome.alarms 的最短間隔。 */
   minAlarmMs: 30_000,
 };
 let timing = { ...DEFAULT_TIMING };
 
+/** 上一次讀合購活動時自己這邊出錯的時間。只在記憶體裡：寫入失敗時本來就存不進去，service worker 重新啟動後就忘了。 */
+let bulkbuyErrorAt = -Infinity;
+
 /** 測試用：調整時間參數；不帶參數就還原。 */
 export function __setTimingForTest(p: Partial<typeof DEFAULT_TIMING> = {}): void {
   timing = { ...DEFAULT_TIMING, ...p };
+  bulkbuyErrorAt = -Infinity;
 }
 
 const PRODUCT_BATCH = 100;
@@ -441,6 +448,23 @@ async function recordDlwatcherResult(id: string, r: DlwatcherOutcome | { kind: '
   if (pausedNotice) await showNotification(pausedNotice, DLWATCHER_PAUSED_NOTICE);
 }
 
+// ---- 合購活動（§4.1，v0.42）：商品 API 的佇列清空後才讀，借用它的請求時段，但失敗不影響它的退避 ----
+
+/** 商品 API 是不是還在等退避。退避的時間過了就不算，計數要等下一次成功才清掉。 */
+const isBackingOff = (q: SourceQueue, b: BackoffEntry) =>
+  (b.failures > 0 || b.networkFailures !== undefined || b.pausedUntil !== undefined) && readyAt(q, b) > Date.now();
+
+async function stepBulkbuy(target: BulkbuyTarget): Promise<void> {
+  // 等時段的途中臨時查詢失敗、進入退避：這次不送，runDrain 會重新判斷
+  if (!(await acquireSlot('productInfo', timing.maxInlineWaitMs))) return;
+  try {
+    await readBulkbuy(target);
+  } catch (e) {
+    console.error('[DL_Assistant] 合購活動處理失敗', e);
+    bulkbuyErrorAt = Date.now();
+  }
+}
+
 // ---- 臨時查史低（lookup.ts）：不進佇列，但共用請求間隔、退避、23 小時限制與健康狀態（§3.1、§3.5）----
 
 /** 送一個臨時查詢的商品 API 請求。回傳 null：退避中（含等時段時進入退避）或前面排太多，沒有送出。 */
@@ -465,6 +489,8 @@ async function scheduleDrain(atMs: number): Promise<void> {
 
 /** `deadline`：這次喚醒的處理期限（§4.1：60 秒）。跑完又被叫到（rerun）時沿用同一個期限。 */
 async function runDrain(deadline: number): Promise<void> {
+  /** 已經確認沒有要讀的合購活動；商品 API 又查過一批之後才重新確認，不用每一步都讀整份快照。 */
+  let bulkbuyDone = false;
   for (;;) {
     const [queues, backoff, settings] = await Promise.all([readQueues(), readBackoff(), readSettings()]);
     if (!isDlwatcherActive(settings) && queues.dlwatcher.ids.length > 0) {
@@ -476,11 +502,18 @@ async function runDrain(deadline: number): Promise<void> {
     // 兩條佇列各自計算可以送請求的時間，一條在退避時不會卡住另一條（§4.1）。
     // 商品 API 在等退避或間隔很久：等著回覆的 track／recheck 先回「已排入佇列」，不用等 DLWatcher 跑完。
     if (readyAt(queues.productInfo, backoff.productInfo) > Date.now() + timing.maxInlineWaitMs) settleWaiting(backoff.productInfo);
-    let pick: { source: QueueSource; at: number } | null = null;
+    let pick: { source: QueueSource; at: number; bulkbuy?: BulkbuyTarget } | null = null;
     for (const source of SOURCES) {
       if (!hasWork(queues[source])) continue;
       const at = readyAt(queues[source], backoff[source]);
       if (!pick || at < pick.at) pick = { source, at };
+    }
+    // §4.1：商品 API 的佇列清空後才讀合購活動，退避中不讀（下一次查價時再看）
+    if (!bulkbuyDone && !hasWork(queues.productInfo) && !isBackingOff(queues.productInfo, backoff.productInfo)) {
+      const bulkbuy = Math.abs(Date.now() - bulkbuyErrorAt) < timing.bulkbuyErrorRetryMs ? undefined : await nextBulkbuyTarget();
+      const at = readyAt(queues.productInfo, backoff.productInfo);
+      if (!bulkbuy) bulkbuyDone = true;
+      else if (!pick || at < pick.at) pick = { source: 'productInfo', at, bulkbuy };
     }
     if (!pick) {
       await browser.alarms.clear(ALARM_DRAIN);
@@ -495,8 +528,11 @@ async function runDrain(deadline: number): Promise<void> {
     // service worker 在這一步被終止時，30 秒後由 alarm 叫醒接著做。
     await scheduleDrain(now);
     if (wait > 0) await sleep(wait);
-    if (pick.source === 'productInfo') await stepProduct();
-    else await stepDlwatcher();
+    if (pick.bulkbuy) await stepBulkbuy(pick.bulkbuy);
+    else if (pick.source === 'productInfo') {
+      await stepProduct();
+      bulkbuyDone = false;
+    } else await stepDlwatcher();
   }
 }
 
@@ -588,6 +624,7 @@ export async function startRun(): Promise<void> {
   });
   // §6.1：優惠券到期提醒每一輪判斷一次（用目前的快照）；失敗不影響查價
   await checkExpiringCoupons().catch((e: unknown) => console.error('[DL_Assistant] 優惠券到期檢查失敗', e));
+  await deleteEndedCampaigns().catch((e: unknown) => console.error('[DL_Assistant] 刪除結束的合購活動失敗', e));
   await enqueue('productInfo', ids);
   await enqueueDlwatcher(ids);
   void kick();

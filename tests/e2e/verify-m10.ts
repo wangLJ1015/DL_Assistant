@@ -21,6 +21,8 @@ const PRODUCT = JSON.parse(readFileSync(join(ROOT, 'tests/fixtures/product-info-
   string,
   Record<string, unknown>
 >;
+// 沒有合購活動：fixture 裡的代號會多觸發一次作品資料 API（verify-m13.ts 驗證）
+Object.assign(PRODUCT.RJ01014447 as object, { bulkbuy_key: null });
 // fixture 的截止日已經過了：拿掉，查價結果才不會每次重查
 PRODUCT.RJ01014447!.discount_end_date = null;
 const DLW = readFileSync(join(ROOT, 'tests/fixtures/dlwatcher-RJ01014447.json'), 'utf8');

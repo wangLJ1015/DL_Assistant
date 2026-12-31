@@ -50,7 +50,7 @@ export type ProductBatchResult =
   /** 回應無法解析等：這一輪跳過這批。 */
   | { kind: 'failed'; reason: string };
 
-const isRetryStatus = (status: number) => status === 429 || status >= 500;
+export const isRetryStatus = (status: number) => status === 429 || status >= 500;
 
 /** §4.1：找壞編號時最多多送幾個請求（100 件裡有 1 個壞編號約 14 個）。 */
 export const MAX_SPLIT_REQUESTS = 16;

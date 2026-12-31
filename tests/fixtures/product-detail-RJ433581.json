@@ -1,0 +1,16 @@
+[
+  {
+    "workno": "RJ433581",
+    "site_id": "girls",
+    "price": 440,
+    "official_price": 880,
+    "is_bulkbuy": true,
+    "bulkbuy_key": "set20261225winter",
+    "bulkbuy_title": "4本以上70%OFFセット割【2026年12月】",
+    "bulkbuy_per_items": 4,
+    "bulkbuy_start": "2026-12-25 14:00:00",
+    "bulkbuy_end": "2027-01-07 14:00:00",
+    "bulkbuy_price": 264,
+    "bulkbuy_discount_rate": 70
+  }
+]
