@@ -13,7 +13,7 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | M3 史低（DLWatcher、IndexedDB 歷史、自己的 priceLog、查價佇列與退避、`check` alarm 定時查價） | ✅ 完成，依審查修正（v0.14），PR #1 已合併 |
 | M4 通知（規則引擎、去重、一批一次寫入再通知、DLWatcher 自動暫停通知、`setPaused`／`setTarget`） | ✅ 完成，依審查修正（v0.16），PR #2 已合併 |
 | M5 儀表板（表格、走勢圖、等待建議、最近的通知、`dashboard.html?n=` 篩選、列內管理） | ✅ 完成，依審查修正（v0.18），PR #3 已合併；走勢圖用 Chart.js |
-| M6 作品頁徽章與臨時查詢（徽章、「查史低」、popup 查詢、右鍵選單與 `lookup.html`） | ✅ 完成，依審查修正（v0.20），PR #4 已合併；徽章位置修正（v0.39） |
+| M6 作品頁徽章與臨時查詢（徽章、「查史低」、popup 查詢、右鍵選單與 `lookup.html`） | ✅ 完成，依審查修正（v0.20），PR #4 已合併；徽章讓購買按鈕消失的問題已修正（v0.39），PR #13 已合併 |
 | M7 優惠券同步（content script 呼叫優惠券 API、同步鎖、立即同步、到期提醒、儀表板的券清單） | ✅ 完成，依審查修正（v0.25），PR #5 已合併；還沒有用登入的帳號核對 |
 | M8 購買試算（分單＋用券最佳化、`planner.html`、比較表、「留著不用」） | ✅ 完成，依審查修正（v0.27），PR #6 已合併；還沒有用真的券、真的購物車金額核對 |
 | M9 匯出、台幣參考價（v0.34 起改成金額以台幣為主）、popup 的優惠摘要與最近的通知 | ✅ 完成，依審查修正（v0.31），PR #7 已合併 |
@@ -23,8 +23,10 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 
 v1 的里程碑到 M9 為止，M10 補上規格有寫、但一直沒有介面的設定，M11、M12 是使用者要求的儀表板與試算頁改進；之後是 SPEC.md §9 的「第二階段（選做）」，要做哪一項由使用者決定。
 
+- **沒有進行中的工作**（2026-12-31）：PR #1～#13 全部合併，沒有開著的 PR 或 issue。下一步由使用者決定；要等使用者親自核對的是第 8 節的登入狀態、優惠券、試算金額。
+- 開工前先 `git fetch`，從 `origin/main` 開新分支：本機的 `main` 常常落後，舊的功能分支都已經合併，不要接著用。
 - 規格版本：看 SPEC.md 第 3 行；每一版改了什麼看 CHANGELOG.md 最上面幾條。
-- `main` 在 GitHub（`wangLJ1015/DL_Assistant`）。CI（`.github/workflows/ci.yml`）在 push 與 PR 時跑格式、lint、型別、單元測試、建置、manifest 檢查。
+- `main` 在 GitHub（`wangLJ1015/DL_Assistant`）。CI（`.github/workflows/ci.yml`）在 push 與 PR 時跑格式、lint、型別、單元測試、建置、manifest 檢查，平常約 1 分鐘。一直停在 queued 時先看 githubstatus.com 的 Actions（2026-12-31 因為 GitHub 故障排了 4 個多小時），不要跳過 CI 合併。repo 沒有開 auto-merge，合併用 merge commit，使用者說了才合併。
 - 已知但還沒處理的事，見第 8 節。
 
 ## 2. 依任務要讀的規格
@@ -70,8 +72,8 @@ node tests/e2e/check-context-menu.ts                           # 原生右鍵選
 
 - `check:all` 不能用 `pnpm ci`（那是 pnpm 內建的乾淨安裝指令）。
 - 只跑單一測試：`./node_modules/.bin/vitest run tests/xxx.test.ts`；只跑 lint 自我測試：`tests/lint-selftest.test.ts`。
-- 實機驗證用本機 Chrome（M1～M3 時是 157，2026-11-24 已自動更新成 158；`C:\Program Files\Google\Chrome\Application\chrome.exe`，可用 `CHROME_PATH` 換），臨時 profile，跑完刪除。`HEADLESS=0` 可以看到視窗。
-- 每個 `verify:*` 都要先 `build`（`check:all` 會順便建置）。可以同時跑，但一次最多四支：七支一起跑時 m2、m6 會因為等不到畫面而失敗（2026-12-26），單獨重跑就過。跑的途中不要重新建置，它們用的是同一份 `.output`。
+- 實機驗證用本機 Chrome（M1～M3 時是 157，2026-12-31 是 159，會自動更新；`C:\Program Files\Google\Chrome\Application\chrome.exe`，可用 `CHROME_PATH` 換），臨時 profile，跑完刪除。`HEADLESS=0` 可以看到視窗。
+- 每個 `verify:*` 都要先 `build`（`check:all` 會順便建置）。可以同時跑，但一次最多四支：七支一起跑時 m2、m6 會因為等不到畫面而失敗（2026-12-26），單獨重跑就過。`verify:m6` 有幾項只等徽章 1.5 秒，電腦很忙時可能誤判失敗，先單獨重跑再查。跑的途中不要重新建置，它們用的是同一份 `.output`。
 - 實機驗證不會再無聲卡住（2026-11-24）：`tests/e2e/cdp.ts` 的每個 CDP 指令都有逾時（`CDP_TIMEOUT_MS`，預設 60 秒），每支腳本有整體上限（`VERIFY_TIMEOUT_MS`）。附加 service worker 一律用 `attachServiceWorker()`（剛載入時 `chrome` 還沒定義、被停掉的 worker 不會回應指令，見 verification.md「CDP 附加 service worker」）；關閉、強制結束 Chrome 用 `closeChrome()`、`killChrome()`。
 
 ## 4. 絕對不能做的事
@@ -175,13 +177,14 @@ tests/e2e/                          CDP 實機驗證腳本
 
 ## 8. 未決事項（不要擅自決定，需要時問使用者）
 
-- `minimum_chrome_version` 是 120，但 `setAccessLevel` 只在 Chrome 157、158 實測過（2026-11-24 `verify:chrome` 在 158 通過）。使用者用的是自動更新的最新版 Chrome（目前 158），曾考慮把下限改成 157，還沒決定。
+- `minimum_chrome_version` 是 120，但 `setAccessLevel` 只在 Chrome 157～159 實測過（2026-12-31 `verify:chrome` 在 159 通過）。使用者用的是自動更新的最新版 Chrome（目前 159），曾考慮把下限改成 157，還沒決定。
 - M2 沒在真的 DLsite（尤其登入狀態）上端到端測過；登入後才出現的帳號頁路徑、按「購入手続きへ」之後的付款頁網址還沒確認。
-- 徽章沒有在登入狀態的頁面上實際看過（未登入的電腦版與手機版在 v0.39 看過）；真正的 popup 視窗沒有測過（只測過開在分頁裡的 `popup.html`）。
+- 徽章沒有在登入狀態的頁面上實際看過（未登入的電腦版與手機版在 v0.39 看過），要請使用者重新載入擴充功能後確認購買按鈕都在；電腦版用 Tab 鍵移動時會先到購買按鈕、再到徽章，和畫面順序不同（v0.39 審查的選做建議，沒有改）；真正的 popup 視窗沒有測過（只測過開在分頁裡的 `popup.html`）。
 - `limited_usage_count` 是已用次數還是剩餘次數還沒確認（planner.md §10.2 i），不能直接拿 `count >= limit` 當成用完。目前有次數上限的券照樣提醒、只寫出數字（v0.25，使用者決定）；使用者拿到這種券、比對用一次前後的數字之後，再改成用完就不提醒。
 - M7 的優惠券同步沒有用登入的帳號測過：要請使用者在自己的 Chrome 載入擴充功能，核對儀表板的券和「マイページ → クーポン管理」是否一致（verification.md「優惠券 API」）。不要為了核對去要使用者的登入資料，也不要打開 `/home/mypage/coupon`。
 - 購買試算的規則（planner.md §10.2）都還是預設值，沒有和 DLsite 購物車的金額比對過。最值得先確認的是 a（超過單價上限是不是整件不適用）、p（單價上限是不是只限同人作品）、b（沒寫清楚的券能不能用在特價中的作品）、h（整筆折抵券的門檻）。點數的算法也沒有核對過。
 - 從 DLsite 購物車刪除作品**不會**取消追蹤：這是使用者確認過的行為（§2 F1），不是 bug。
+- repo 是公開的，但沒有 LICENSE；README 也還沒有畫面截圖。兩件都還沒問出結論，不要自己加。
 - 其他各里程碑的待確認項目見 `docs/verification.md` 裡的「未確認」。
 
 ## 9. 和使用者溝通
