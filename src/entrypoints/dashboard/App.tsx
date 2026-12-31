@@ -36,7 +36,7 @@ import {
   type Trend,
 } from '../../lib/history';
 import { countPriced, endsSoon, findDeals, lowestState, saleClock } from '../../lib/deals';
-import { extPageUrl, openTab } from '../../lib/nav';
+import { extPageUrl, goToPage } from '../../lib/nav';
 import { formatTwd, toTwd } from '../../lib/money';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
 import { readItems, readRecentNotifications, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
@@ -287,10 +287,10 @@ export function App() {
         </h1>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <ThemeSwitch onError={(reason) => setError(describe(reason))} />
-          <button type="button" className={BUTTON} onClick={() => void openTab(extPageUrl('planner'))}>
+          <button type="button" className={BUTTON} onClick={() => goToPage(extPageUrl('planner'))}>
             購買試算
           </button>
-          <button type="button" className={BUTTON} onClick={() => void openTab(extPageUrl('options'))}>
+          <button type="button" className={BUTTON} onClick={() => goToPage(extPageUrl('options'))}>
             設定
           </button>
           <ExportButton />

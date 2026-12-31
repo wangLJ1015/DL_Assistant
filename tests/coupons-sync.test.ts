@@ -7,7 +7,7 @@ import { apiGet } from '../src/lib/api/endpoints';
 import { handleContentMessage } from '../src/lib/content-handlers';
 import { couponAppliesTo } from '../src/lib/coupons/eligibility';
 import { couponConditionSummary, couponUsageText, invalidFieldsText, syncStatusView } from '../src/lib/coupons/status';
-import { checkExpiringCoupons, clearCoupons, setCouponReserved, syncCouponsNow } from '../src/lib/coupons/sync';
+import { checkExpiringCoupons, clearCoupons, deleteExpiredCoupons, setCouponReserved, syncCouponsNow } from '../src/lib/coupons/sync';
 import {
   shouldSyncReplySchema,
   type ContentMessage,
@@ -29,6 +29,7 @@ import { ruleStateKey } from '../src/lib/rules';
 import {
   readCoupons,
   readCouponSync,
+  readItems,
   readRecentNotifications,
   readRuleState,
   readSettings,
@@ -813,5 +814,83 @@ describe('syncStatusView (§5.4 table)', () => {
     expect(view('unreadable', 5).text).toContain('讀到 5 張券，但全部無法解析');
     expect(view('empty').canClear).toBe(true);
     for (const r of ['ok', 'notLoggedIn', 'failed', 'unparsable', 'unreadable'] as const) expect(view(r).canClear).toBe(false);
+  });
+});
+
+describe('coupons stored before the rules knew Chinese (v0.40)', () => {
+  const stored = (over: Partial<CouponInput>) => ({ ...input(over), key: 'k', syncedAt: at(0) });
+  const read = async (over: Partial<CouponInput>) => {
+    await fakeBrowser.storage.local.set({ coupons: [stored(over)] });
+    return (await readCoupons()).get('k')?.appliesToDiscounted;
+  };
+  it('judges an unknown again from the stored text, and keeps a known answer', async () => {
+    expect(await read({ appliesToDiscounted: null, conditionText: '本優惠券還可用於打折中的作品。' })).toBe(true);
+    expect(await read({ appliesToDiscounted: null, conditionText: '本優惠券不可用於打折中的作品。' })).toBe(false);
+    expect(await read({ appliesToDiscounted: null, conditionText: '可用於所有作品' })).toBe(null);
+    expect(await read({ appliesToDiscounted: false, conditionText: '本優惠券還可用於打折中的作品。' })).toBe(false);
+  });
+});
+
+describe('expired coupons are deleted (v0.40)', () => {
+  const stateKey = (key: string) => ruleStateKey('coupon', key, 'couponExpiring');
+  /** 一張 1 小時後到期、一張還早的券，都勾了「留著不用」；追蹤的作品兩張都適用。 */
+  const setup = async () => {
+    await writeStore({ items: new Map([[ID, item()]]), snapshots: new Map([[ID, snapshot()]]) });
+    await sync(okResult([input({ id: 'old', name: 'old', expiresAt: at(HOUR) }), input({ name: 'valid', expiresAt: at(5 * DAY) })]));
+    const keys = [...(await readCoupons()).keys()] as [string, string];
+    for (const k of keys) await setCouponReserved(k, true);
+    expect([...(await readRuleState()).keys()]).toEqual(keys.map(stateKey));
+    return keys;
+  };
+
+  it.each<[string, () => Promise<void>]>([
+    ['when the service worker starts', deleteExpiredCoupons],
+    ['on every scheduled run', checkExpiringCoupons],
+  ])('%s: with the reserved mark and the rule state, and nothing else', async (_, run) => {
+    const [, valid] = await setup();
+    const before = await readRecentNotifications();
+    vi.setSystemTime(T0 + HOUR - 1);
+    await run();
+    expect(await names()).toEqual(['old', 'valid']);
+    vi.setSystemTime(T0 + HOUR);
+    await run();
+    expect(await names()).toEqual(['valid']);
+    expect((await readSettings()).reservedCouponKeys).toEqual([valid]);
+    expect([...(await readRuleState()).keys()]).toEqual([stateKey(valid)]);
+    expect((await readItems()).size).toBe(1);
+    // 刪除不會讓還沒到期的券再通知一次
+    expect(await readRecentNotifications()).toEqual(before);
+  });
+
+  it('writes nothing when no coupon has expired', async () => {
+    await setup();
+    const set = vi.spyOn(fakeBrowser.storage.local, 'set');
+    await deleteExpiredCoupons();
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it('keeps the mark of an unexpired coupon that failed to parse in the last sync', async () => {
+    const [, valid] = await setup();
+    vi.setSystemTime(T0 + 6 * HOUR);
+    await sync(okResult([input({ id: 'short', expiresAt: at(7 * HOUR) })], 1)); // valid 這次解析失敗
+    vi.setSystemTime(T0 + 8 * HOUR);
+    await deleteExpiredCoupons();
+    expect((await readCoupons()).size).toBe(0);
+    expect((await readSettings()).reservedCouponKeys).toEqual([valid]);
+  });
+
+  it('a sync does not store expired coupons, and all expired is still a success', async () => {
+    await sync(okResult([input({ name: 'gone', expiresAt: at(0) }), input({ name: 'valid' })]));
+    expect(await names()).toEqual(['valid']);
+    vi.setSystemTime(T0 + 6 * HOUR);
+    await sync(okResult([input({ name: 'gone', expiresAt: at(0) })]));
+    expect(await names()).toEqual([]);
+    expect(await readCouponSync()).toMatchObject({ lastResult: 'ok', invalidCount: 0, lastSuccessAt: at(6 * HOUR) });
+  });
+
+  it('does not offer to clear when [] was read and the kept coupons have expired since', () => {
+    const state = { lastResult: 'empty', invalidCount: 0 } as const;
+    expect(syncStatusView(state, 1).canClear).toBe(true);
+    expect(syncStatusView(state, 0)).toMatchObject({ canClear: false, tone: 'info', text: expect.stringContaining('持有 0 張券') });
   });
 });

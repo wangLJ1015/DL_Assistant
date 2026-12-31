@@ -60,7 +60,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void load();
-    // 另一個分頁（儀表板或試算頁）改了也跟著變
+    // 另一個分頁（儀表板、試算頁或設定頁）改了也跟著變
     const onChanged = (changes: Record<string, unknown>, area: string) => {
       if (area === 'local' && STORAGE_KEYS.settings in changes && pending.current === 0) void load();
     };

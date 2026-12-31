@@ -32,6 +32,7 @@ import {
   writeStore,
   type StorePatch,
 } from '../storage';
+import { ruleStateKey } from '../rules';
 import { summarizeIssues } from '../schema';
 import { evaluateCoupons } from './expiring';
 
@@ -149,6 +150,10 @@ function toCoupons(inputs: readonly CouponInput[], syncedAt: string): { coupons:
   return { coupons, dropped };
 }
 
+/** 還沒過期的券；過期的不存、不顯示（v0.40）。 */
+const unexpired = (coupons: ReadonlyMap<string, Coupon>, now: string): Map<string, Coupon> =>
+  new Map([...coupons].filter(([, c]) => c.expiresAt > now));
+
 type SyncOutcome = Pick<CouponSyncState, 'invalidCount' | 'invalidFields' | 'httpStatus'> & {
   lastResult: NonNullable<CouponSyncState['lastResult']>;
   /** 有值時整批取代本機的券；沒有就保留。 */
@@ -177,7 +182,7 @@ export function judgeSyncResult(
   invalid.push(...dropped);
   const failures = invalid.length > 0 ? { invalidFields: countInvalidFields(invalid) } : {};
   const invalidCount = Math.min(invalid.length, 10_000);
-  if (coupons.size > 0) return { lastResult: 'ok', invalidCount, ...failures, replace: coupons };
+  if (coupons.size > 0) return { lastResult: 'ok', invalidCount, ...failures, replace: unexpired(coupons, now) };
   if (invalidCount > 0) return { lastResult: 'unreadable', invalidCount, ...failures };
   // 讀到 []：本機還有沒過期的券時可能是未登入，保留；只剩過期的券是正常的，清掉
   if ([...local.values()].some((c) => c.expiresAt > now)) return { lastResult: 'empty', invalidCount: 0 };
@@ -256,8 +261,27 @@ export async function acceptCouponSyncResult(
   return r.reply;
 }
 
-/** 每一輪定時查價時判斷一次到期提醒（§6.1）：週期最長 24 小時，所以至少每天一次。 */
+/**
+ * 刪掉本機已經過期的券，連同「留著不用」的標記與規則狀態一次寫入（§4.2、§5.4，v0.40）。沒有過期的券時不寫入。
+ * service worker 每次啟動、每一輪定時查價時呼叫；頁面開著時到期的由 useCoupons() 先拿掉。
+ */
+export function deleteExpiredCoupons(): Promise<void> {
+  return writeQueue(async () => {
+    const now = nowIso();
+    const coupons = await readCoupons();
+    const live = unexpired(coupons, now);
+    if (live.size === coupons.size) return;
+    const [before, ruleState] = await Promise.all([readSettings(), readRuleState()]);
+    for (const key of coupons.keys()) if (!live.has(key)) ruleState.delete(ruleStateKey('coupon', key, 'couponExpiring'));
+    // 上次同步解析失敗而不在清單裡的券：還沒過期就留著它的標記（同 §5.4）
+    const settings = pruneReserved(before, live, now, true);
+    await writeStore({ coupons: live, ruleState, ...(settings !== before ? { settings } : {}) });
+  });
+}
+
+/** 每一輪定時查價時刪掉過期的券，再判斷一次到期提醒（§6.1）：週期最長 24 小時，所以至少每天一次。 */
 export async function checkExpiringCoupons(): Promise<void> {
+  await deleteExpiredCoupons();
   const notice = await writeQueue(async () => {
     const coupons = await readCoupons();
     if (coupons.size === 0) return undefined;

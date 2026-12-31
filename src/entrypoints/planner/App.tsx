@@ -1,5 +1,5 @@
 // F15、F16 購買試算（§12）：選作品 → 算出怎麼分單、每單用哪張券最便宜。只給建議，不操作 DLsite 的購物車。
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { SyncStatus, useCoupons, type CouponData } from '../../components/CouponPanel';
 import { Logo } from '../../components/Logo';
 import { Money, RateNote } from '../../components/Money';
@@ -15,13 +15,14 @@ import { saleEnded } from '../../lib/deals';
 import { reasonText, send } from '../../lib/ext-client';
 import type { ExtMessage } from '../../lib/messages';
 import type { Coupon, PriceSnapshot, Settings } from '../../lib/models';
-import { extPageUrl, openTab } from '../../lib/nav';
+import { extPageUrl, goToPage } from '../../lib/nav';
 import { isOverCapNonDoujin } from '../../lib/coupons/eligibility';
 import { couponValueText } from '../../lib/notify';
 import type { ExcludedReason } from '../../lib/planner/candidates';
 import { MAX_LIMITED, MAX_PLAN_WORKS, type PlanOrder, type PlanResult } from '../../lib/planner/optimize';
 import { isOnSale } from '../../lib/rules';
 import { RECHECK_COOLDOWN_MS } from '../../lib/storage';
+import { loadSelection, saveSelection } from './selection';
 import { usePlan, type PlanState, type PlanView } from './usePlan';
 import { toWorkView, useLookups, usePlannerData, type PlannerData, type WorkView } from './usePlannerData';
 import { LowestNote, WorkPicker } from './WorkPicker';
@@ -55,8 +56,8 @@ export function App() {
 }
 
 function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
-  const [selected, setSelected] = useState<readonly string[]>([]);
-  const [manual, setManual] = useState<readonly string[]>([]);
+  const [selected, setSelected] = useState(() => loadSelection().selected);
+  const [manual, setManual] = useState(() => loadSelection().manual);
   const [error, setError] = useState<string | null>(null);
   /** 按「重新查價」之後的說明；選的作品改變就清掉。 */
   const [notice, setNotice] = useState<string | null>(null);
@@ -68,6 +69,16 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
   const viewOf = (id: string) => toWorkView(id, data, lookups.get(id)?.found);
   const views = selected.map(viewOf);
   const works = views.flatMap((v) => (v.snapshot?.available ? [v.snapshot] : []));
+
+  useEffect(() => {
+    saveSelection({ selected, manual });
+  }, [selected, manual]);
+  // 從別的頁面切回來：還沒有價格的（沒有追蹤的作品）再查一次，24 小時內查過的由 background 用快取回覆（§3.5）
+  useEffect(() => {
+    const missing = selected.filter((id) => !viewOf(id).snapshot);
+    if (missing.length > 0) look(missing);
+    // 只在打開頁面時做一次
+  }, []);
 
   const plan = usePlan({
     works,
@@ -124,7 +135,7 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
         </h1>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <ThemeSwitch onError={(reason) => setError(reasonText(reason) ?? null)} />
-          <button type="button" className={BUTTON} onClick={() => void openTab(extPageUrl('dashboard'))}>
+          <button type="button" className={BUTTON} onClick={() => goToPage(extPageUrl('dashboard'))}>
             開啟儀表板
           </button>
         </div>

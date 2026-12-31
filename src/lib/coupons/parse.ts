@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { isoToMs, parseJst, unixSecondsToIso } from '../dates';
 import type { CouponSyncResult } from '../messages';
 import type { CouponInput } from '../models';
-import { intIn, MAX_COUPONS, optionalText, summarizeIssues, truncateChars, unixSecondsSchema } from '../schema';
+import { detectAppliesToDiscounted, intIn, MAX_COUPONS, optionalText, summarizeIssues, truncateChars, unixSecondsSchema } from '../schema';
 import { htmlToText, normalizeSpaces } from '../text';
 
 /** 最外層陣列的筆數上限；超過就當作 API 改版。 */
@@ -77,20 +77,6 @@ const postConditionSchema = z.union([z.object({ count: intIn(0, 1000).nullish() 
 const usageSchema = intIn(0, 1_000_000).nullish();
 
 const DISCOUNT_SCHEMAS = { rate: intIn(1, 100), price: intIn(1, 100_000) } as const;
-
-export const __regexForTest = {
-  /** §5.3 appliesToDiscounted 第 1 步。字串先去掉所有空白。 */
-  DISCOUNTED_NG: /割引中の作品(?:には|に|は)?.{0,3}(?:適用出来ません|適用できません|対象外|併用不可)/,
-  DISCOUNTED_OK: /割引中の作品にも適用(?:出来|でき)ます/,
-};
-
-/** 打折中的作品能不能用這張券（§5.3）：先判否定，再判肯定，其他是 null（未知）。 */
-export function detectAppliesToDiscounted(conditionText: string, name: string): boolean | null {
-  const text = conditionText.replace(/\s+/g, '');
-  if (__regexForTest.DISCOUNTED_NG.test(text)) return false;
-  if (__regexForTest.DISCOUNTED_OK.test(text) || name.replace(/\s+/g, '').includes('【割引併用可】')) return true;
-  return null;
-}
 
 function parseEligibility(raw: RawCoupon, conditions: RawConditions): CouponInput['eligibility'] {
   if (raw.condition_type === 'custom_genre') {

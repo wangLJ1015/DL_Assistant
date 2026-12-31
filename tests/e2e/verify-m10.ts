@@ -179,13 +179,35 @@ async function main() {
       evaluate(cdp, sid, `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '設定').click()`);
     const openedFrom = [
       await opens(() => clickSettings(popup)),
-      await opens(() => clickSettings(dash)),
       await opens(() => evaluate(cdp, popup, 'chrome.runtime.openOptionsPage().then(() => true)')),
     ];
     record(
-      'popup、儀表板的「設定」按鈕與 openOptionsPage() 都開得到設定頁（F17；沒有測 chrome://extensions 裡的按鈕）',
+      'popup 的「設定」按鈕與 openOptionsPage() 都開得到設定頁（F17；沒有測 chrome://extensions 裡的按鈕）',
       openedFrom.every((u) => u === `${EXT}/options.html`),
       openedFrom.join(' | '),
+    );
+
+    // 儀表板 → 設定 → 儀表板：都在同一個分頁（v0.40）
+    const pages = async () =>
+      ((await cdp.send('Target.getTargets')) as { targetInfos: { type: string }[] }).targetInfos.filter((i) => i.type === 'page').length;
+    const pagesBefore = await pages();
+    await clickSettings(dash);
+    const toOptions = await until(
+      dash,
+      `location.pathname === '/options.html' && document.querySelector('[data-testid="check-interval"]')`,
+      'dashboard → settings',
+    );
+    await evaluate(cdp, dash, `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '開啟儀表板').click()`);
+    const toDash = await until(
+      dash,
+      `location.pathname === '/dashboard.html' && document.querySelector('[data-testid="export"]')`,
+      'settings → dashboard',
+    );
+    const pagesAfter = await pages();
+    record(
+      '儀表板與設定頁互相切換都在同一個分頁，沒有開新分頁（§2 F17）',
+      toOptions && toDash && pagesAfter === pagesBefore,
+      `分頁 ${pagesBefore} → ${pagesAfter}`,
     );
 
     // ---- 2. 預設值與說明 ----
@@ -199,7 +221,7 @@ async function main() {
       evaluate(
         cdp,
         options,
-        `({ interval: document.querySelector('[data-testid="check-interval"]').value, on: [...document.querySelectorAll('input:checked')].map((e) => e.dataset.testid) })`,
+        `({ interval: document.querySelector('[data-testid="check-interval"]').value, on: [...document.querySelectorAll('input[type="checkbox"]:checked')].map((e) => e.dataset.testid) })`,
       ) as Promise<Shown>;
     interface Stored {
       checkIntervalHours: number;
@@ -390,17 +412,20 @@ async function main() {
       await errorText(),
     );
 
-    // 存檔之後的重讀失敗一次：說明讀不到，之後的修改照樣要存得下來（M10 審查）
+    // 存檔之後的重讀失敗一次：說明讀不到，之後的修改照樣要存得下來（M10 審查）。
+    // 深淺色也會跟著重讀設定（v0.40），所以訊息出現之前的讀取都失敗，不是只有第一次；讀不到時顏色要維持原樣
+    await setSettings({ theme: 'dark' });
     await reload();
     await evaluate(
       cdp,
       options,
-      `(() => { const l = chrome.storage.local; const get = l.get.bind(l); let n = 0; l.get = (...a) => (n++ === 0 ? Promise.reject(new Error('read failed once')) : get(...a)); })()`,
+      `(() => { const l = chrome.storage.local; const get = l.get.bind(l); window.__failReads = true; l.get = (...a) => (window.__failReads ? Promise.reject(new Error('read failed')) : get(...a)); })()`,
     );
     const start = (await stored())!;
     await click(options, '[data-testid="rule-lowest"]');
     const readShown = await until(options, `document.querySelector('[data-testid="settings-error"]')`, 'read error', 5000);
     const readText = await errorText();
+    const themeKept = (await evaluate(cdp, options, 'window.__failReads = false; document.documentElement.dataset.theme')) === 'dark';
     await click(options, '[data-testid="rule-target"]');
     const afterRead = await settled(
       'saved after a failed read',
@@ -410,6 +435,7 @@ async function main() {
       '重讀設定失敗一次：說明讀不到，之後的修改照樣存得下來，讀得到之後訊息消失',
       readShown &&
         readText.includes('讀不到') &&
+        themeKept &&
         afterRead !== undefined &&
         (await until(options, `!document.querySelector('[data-testid="settings-error"]')`, 'read error gone', 5000)),
       readText,
