@@ -7,12 +7,13 @@ import {
   bulkbuyText,
   BULKBUY_READS_PER_ROUND,
   groupByBulkbuy,
+  makeRoom,
   nextBulkbuyChange,
   nextBulkbuyRead,
   plannerNotice,
   pruneCampaigns,
 } from '../src/lib/bulkbuy';
-import type { BulkbuyCampaign, BulkbuyOffer, PriceSnapshot, TrackedItem } from '../src/lib/models';
+import { BULKBUY_MAX_CAMPAIGNS, type BulkbuyCampaign, type BulkbuyOffer, type PriceSnapshot, type TrackedItem } from '../src/lib/models';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -159,12 +160,28 @@ describe('nextBulkbuyRead', () => {
     expect(read([item(1)], [snap(1, { bulkbuyKey: undefined })])).toBeUndefined();
     expect(read([item(1, { paused: true }), item(2)], [snap(1), snap(2)])).toEqual({ key: KEY, id: workId(2) });
   });
-  it('an ended campaign the API still returns: 24 hours after the last request', () => {
+  it('an ended campaign the API still returns: 23 hours after the last request', () => {
+    const after = (campaigns: Map<string, BulkbuyCampaign>, nowMs: number) =>
+      nextBulkbuyRead(items(item(1)), snaps(snap(1, { checkedAt: OFFER.endsAt })), campaigns, RUN, nowMs);
     const recent = mapOf(campaign({ checkedAt: new Date(END - HOUR).toISOString() }));
-    expect(next(recent, END)).toBeUndefined();
-    expect(next(recent, END + 23 * HOUR - 1)).toBeUndefined();
-    expect(next(recent, END + 23 * HOUR)).toEqual({ key: KEY, id: workId(1) });
-    expect(next(mapOf(campaign()), END)).toEqual({ key: KEY, id: workId(1) });
+    expect(after(recent, END)).toBeUndefined();
+    expect(after(recent, END + 22 * HOUR - 1)).toBeUndefined();
+    expect(after(recent, END + 22 * HOUR)).toEqual({ key: KEY, id: workId(1) });
+    expect(after(mapOf(campaign()), END)).toEqual({ key: KEY, id: workId(1) });
+  });
+  it('after the end only works checked since then count: older snapshots carry the key anyway', () => {
+    const before = snap(1, { checkedAt: new Date(END - 1).toISOString() });
+    const since = snap(2, { checkedAt: OFFER.endsAt });
+    const read = (c: BulkbuyCampaign, nowMs: number, ...s: PriceSnapshot[]) =>
+      nextBulkbuyRead(items(item(1), item(2)), snaps(...s), mapOf(c), RUN, nowMs);
+    expect(read(campaign(), END + HOUR, before)).toBeUndefined();
+    expect(read(campaign(), END + HOUR, before, since)).toEqual({ key: KEY, id: workId(2) });
+    // 讀取失敗過、留著上一次內容的也一樣
+    const failed = campaign({ failures: 1, nextTryAt: OFFER.endsAt });
+    expect(read(failed, END + HOUR, before)).toBeUndefined();
+    expect(read(failed, END + HOUR, before, since)).toEqual({ key: KEY, id: workId(2) });
+    // 還沒結束時不看查價時間：失敗過的照常重試
+    expect(read(campaign({ failures: 1, nextTryAt: at(0) }), NOW, before)).toEqual({ key: KEY, id: workId(1) });
   });
   it('waits for the retry time, then uses another work', () => {
     const failed = (failures: number) => mapOf(campaign({ offer: undefined, failures, nextTryAt: at(HOUR) }));
@@ -178,14 +195,70 @@ describe('nextBulkbuyRead', () => {
       id: workId(2),
     });
   });
-  it('at most 5 per round, and none after a 429 in the same round', () => {
+  it('a retry time saved by v0.42 (24 hours) is still waited for', () => {
+    expect(next(mapOf(campaign({ offer: undefined, failures: 1, checkedAt: at(0), nextTryAt: at(DAY) })), NOW)).toBeUndefined();
+  });
+  it('at most 5 per round, and none after a 429 in the same round until it may be retried', () => {
     const others = (n: number, over: Partial<BulkbuyCampaign> = {}) =>
       mapOf(...Array.from({ length: n }, (_, i) => campaign({ key: `k${i}`, checkedAt: at(-1000), ...over })));
     expect(next(others(BULKBUY_READS_PER_ROUND - 1))).toEqual({ key: KEY, id: workId(1) });
     expect(next(others(BULKBUY_READS_PER_ROUND))).toBeUndefined();
-    expect(next(others(1, { busy: true }))).toBeUndefined();
+    const busy = { offer: undefined, failures: 1, busy: true, nextTryAt: at(HOUR) } as const;
+    expect(next(others(1, busy))).toBeUndefined();
+    expect(next(others(1, busy), NOW + HOUR - 1)).toBeUndefined();
+    expect(next(others(1, busy), NOW + HOUR)).toEqual({ key: KEY, id: workId(1) });
     // 上一輪的不算
-    expect(next(others(BULKBUY_READS_PER_ROUND, { busy: true }), NOW, at(0))).toEqual({ key: KEY, id: workId(1) });
+    expect(next(others(BULKBUY_READS_PER_ROUND, busy), NOW, at(0))).toEqual({ key: KEY, id: workId(1) });
+  });
+});
+
+describe('when 50 campaigns are stored', () => {
+  const RUN = at(0);
+  const MAX = BULKBUY_MAX_CAMPAIGNS;
+  /** 第 n 件作品帶著第 n 個活動。 */
+  const carrier = (n: number, over: Partial<PriceSnapshot> = {}) => snap(n, { bulkbuyKey: `k${n}`, ...over });
+  const stored = (n: number, over: Partial<BulkbuyCampaign> = {}) => campaign({ key: `k${n}`, ...over });
+  const ended = { offer: { ...OFFER, endsAt: at(-HOUR) } };
+  const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+  const all = items(...range(MAX + 1).map((n) => item(n)));
+  /** 存著 1～50，其中第 1 個換成 `first`；第 51 件帶著新的代號。 */
+  const world = (first: BulkbuyCampaign, firstSnap: PriceSnapshot | undefined, tracked = all) => {
+    const campaigns = mapOf(
+      first,
+      ...range(MAX)
+        .slice(1)
+        .map((n) => stored(n)),
+    );
+    const snapshots = snaps(
+      ...(firstSnap ? [firstSnap] : []),
+      ...range(MAX + 1)
+        .slice(1)
+        .map((n) => carrier(n)),
+    );
+    return {
+      read: nextBulkbuyRead(tracked, snapshots, campaigns, RUN, NOW)?.key,
+      room: MAX - makeRoom(tracked, snapshots, campaigns, NOW).size,
+    };
+  };
+
+  it('nothing to drop: the new one is not read', () => expect(world(stored(1), carrier(1))).toEqual({ read: undefined, room: 0 }));
+  it('an ended one that no work carries makes room', () => expect(world(stored(1, ended), undefined)).toEqual({ read: 'k51', room: 1 }));
+  it('an ended one only carried by a paused or unavailable work makes room: it is not shown either way', () => {
+    const paused = new Map(all).set(workId(1), item(1, { paused: true }));
+    expect(world(stored(1, ended), carrier(1), paused)).toEqual({ read: 'k51', room: 1 });
+    expect(world(stored(1, ended), carrier(1, { available: false }))).toEqual({ read: 'k51', room: 1 });
+  });
+  it('an ended one the API still returns stays, or it would be shown as "有合購活動" and read again', () => {
+    const recently = stored(1, { ...ended, checkedAt: at(-HOUR) });
+    expect(world(recently, carrier(1, { checkedAt: at(-1) }))).toEqual({ read: undefined, room: 0 });
+  });
+  it('a running one stays even when no work carries it; one waiting to retry too', () => {
+    expect(world(stored(1), undefined)).toEqual({ read: undefined, room: 0 });
+    expect(world(stored(1, { offer: undefined, failures: 1, nextTryAt: at(HOUR) }), undefined)).toEqual({ read: undefined, room: 0 });
+  });
+  it('stored campaigns are still retried, and below 50 nothing is dropped', () => {
+    expect(world(stored(1, { offer: undefined, failures: 1, nextTryAt: at(0) }), carrier(1)).read).toBe('k1');
+    expect(makeRoom(items(), snaps(), mapOf(stored(1, ended)), NOW).size).toBe(1);
   });
 });
 
@@ -202,12 +275,12 @@ describe('afterBulkbuyRead', () => {
       failures: 0,
     });
   });
-  it('429, 5xx, offline: 1 hour, doubling, at most 24 hours', () => {
-    expect([1, 2, 3, 4, 5, 6, 40].map((n) => waitHours(run(Array.from({ length: n }, () => 'busy'))))).toEqual([1, 2, 4, 8, 16, 24, 24]);
+  it('429, 5xx, offline: 1 hour, doubling, at most 23 hours', () => {
+    expect([1, 2, 3, 4, 5, 6, 40].map((n) => waitHours(run(Array.from({ length: n }, () => 'busy'))))).toEqual([1, 2, 4, 8, 16, 23, 23]);
     expect(run(['busy']).busy).toBe(true);
   });
-  it('anything else: 24 hours, and does not stop the other campaigns', () => {
-    expect(waitHours(run(['failed']))).toBe(24);
+  it('anything else: 23 hours, and does not stop the other campaigns', () => {
+    expect(waitHours(run(['failed']))).toBe(23);
     expect(run(['busy', 'failed'])).not.toHaveProperty('busy');
     expect(run(['busy', 'failed']).failures).toBe(2);
   });

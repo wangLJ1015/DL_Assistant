@@ -1,6 +1,6 @@
 // F7、F15 合購活動（セット割，v0.42）：要不要顯示、文字、分組，以及下一個要讀的活動代號（§3.1）。純函式。
 import { isoToMs, localMonthDayTime, msToIso } from './dates';
-import type { BulkbuyCampaign, BulkbuyOffer, PriceSnapshot, TrackedItem } from './models';
+import { BULKBUY_MAX_CAMPAIGNS, type BulkbuyCampaign, type BulkbuyOffer, type PriceSnapshot, type TrackedItem } from './models';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -81,19 +81,45 @@ export function plannerNotice(b: Bulkbuy, count: number, titles: string): string
 
 /** 每一輪（從上一次定時查價算起）最多讀幾個代號。 */
 export const BULKBUY_READS_PER_ROUND = 5;
-/** 失敗後最久多久才能重試；看不懂、代號不符等一律等這麼久，已經結束的活動也隔這麼久才再讀。 */
-const RETRY_MAX_MS = DAY;
+/**
+ * 失敗後最久多久才能重試；看不懂、代號不符等一律等這麼久，已經結束的活動也隔這麼久才再讀。
+ * 不用 24 小時：從收到回應算起，剛好 24 小時後的那一輪會差不到一秒而被跳過（和 DLWatcher 的 23 小時相同，v0.43）。
+ */
+const RETRY_MAX_MS = 23 * HOUR;
 
-/** 這個代號現在可以讀嗎。時鐘往回調時（時間在太久之後）不會一直等下去。 */
+const isEnded = (c: BulkbuyCampaign | undefined, nowMs: number) => c?.offer !== undefined && nowMs >= isoToMs(c.offer.endsAt);
+
+/** 還要多久才能重試，0 是現在就可以。超過一天的一定是時鐘往回調過，不等，否則會一直等下去。 */
+function retryWaitMs(c: BulkbuyCampaign, nowMs: number): number {
+  const wait = c.nextTryAt === undefined ? 0 : isoToMs(c.nextTryAt) - nowMs;
+  return wait > 0 && wait <= DAY ? wait : 0;
+}
+
+/** 這個代號現在可以讀嗎。 */
 function isDue(c: BulkbuyCampaign | undefined, nowMs: number): boolean {
   if (!c) return true;
-  if (c.nextTryAt !== undefined) {
-    const wait = isoToMs(c.nextTryAt) - nowMs;
-    return wait <= 0 || wait > RETRY_MAX_MS;
-  }
-  if (c.offer && nowMs < isoToMs(c.offer.endsAt)) return false;
+  if (c.nextTryAt !== undefined) return retryWaitMs(c, nowMs) === 0;
+  if (c.offer && !isEnded(c, nowMs)) return false;
   // 已經結束、商品 API 卻還回傳同一個代號：快取沒更新，或活動延長了
   return Math.abs(nowMs - isoToMs(c.checkedAt)) >= RETRY_MAX_MS;
+}
+
+/** 會查價（追蹤中、沒有暫停）而且查得到的作品的快照。 */
+const checkedSnapshots = (items: ReadonlyMap<string, TrackedItem>, snapshots: ReadonlyMap<string, PriceSnapshot>) =>
+  new Map([...snapshots].filter(([id, s]) => s.available && items.get(id)?.paused === false));
+
+/**
+ * 替一個新的代號騰出位置（§3.1）：沒有存滿就原樣回傳；存滿時丟掉已經結束、而且沒有會查價的作品帶著的。
+ * 還有作品帶著的不能丟：畫面會變回「有合購活動」，也會被當成沒讀過、一直重讀。
+ */
+export function makeRoom(
+  items: ReadonlyMap<string, TrackedItem>,
+  snapshots: ReadonlyMap<string, PriceSnapshot>,
+  campaigns: Campaigns,
+  nowMs: number,
+): Map<string, BulkbuyCampaign> {
+  if (campaigns.size < BULKBUY_MAX_CAMPAIGNS) return new Map(campaigns);
+  return pruneCampaigns(campaigns, checkedSnapshots(items, snapshots), nowMs);
 }
 
 /** 下一個要讀的代號，以及用哪一件作品去查；沒有就是 undefined。只看追蹤中（沒有暫停）、查得到的作品。 */
@@ -106,16 +132,22 @@ export function nextBulkbuyRead(
 ): { key: string; id: string } | undefined {
   const roundStart = lastRunAt === undefined ? 0 : isoToMs(lastRunAt);
   const thisRound = [...campaigns.values()].filter((c) => isoToMs(c.checkedAt) >= roundStart && isoToMs(c.checkedAt) <= nowMs);
-  if (thisRound.length >= BULKBUY_READS_PER_ROUND || thisRound.some((c) => c.busy)) return undefined;
+  // 對方忙碌或連不上時，到可以重試之前，這一輪剩下的代號也不送
+  if (thisRound.length >= BULKBUY_READS_PER_ROUND || thisRound.some((c) => c.busy && retryWaitMs(c, nowMs) > 0)) return undefined;
   const carriers = new Map<string, string[]>();
-  for (const s of snapshots.values()) {
-    if (!s.available || s.bulkbuyKey === undefined || items.get(s.id)?.paused !== false) continue;
+  for (const s of checkedSnapshots(items, snapshots).values()) {
+    if (s.bulkbuyKey === undefined) continue;
+    // 活動結束之前的快照都帶著代號，不代表商品 API 現在還回傳它：等這件作品重新查過價再說
+    const c = campaigns.get(s.bulkbuyKey);
+    if (isEnded(c, nowMs) && isoToMs(s.checkedAt) < isoToMs(c!.offer!.endsAt)) continue;
     const ids = carriers.get(s.bulkbuyKey);
     if (ids) ids.push(s.id);
     else carriers.set(s.bulkbuyKey, [s.id]);
   }
+  const full = makeRoom(items, snapshots, campaigns, nowMs).size >= BULKBUY_MAX_CAMPAIGNS;
   for (const [key, ids] of carriers) {
     const c = campaigns.get(key);
+    if (!c && full) continue; // 沒有位置存：讀了也留不住，每一輪都會重讀
     // 失敗後換另一件作品查：問題可能只在那一件
     if (isDue(c, nowMs)) return { key, id: ids[(c?.failures ?? 0) % ids.length]! };
   }
@@ -150,8 +182,7 @@ export function pruneCampaigns(
   const carried = new Set([...snapshots.values()].map((s) => s.bulkbuyKey));
   return new Map(
     [...campaigns].filter(
-      ([key, c]) =>
-        carried.has(key) || (c.offer && nowMs < isoToMs(c.offer.endsAt)) || (c.nextTryAt !== undefined && nowMs < isoToMs(c.nextTryAt)),
+      ([key, c]) => carried.has(key) || (c.offer && !isEnded(c, nowMs)) || (c.nextTryAt !== undefined && nowMs < isoToMs(c.nextTryAt)),
     ),
   );
 }

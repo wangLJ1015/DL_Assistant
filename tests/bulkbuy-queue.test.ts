@@ -14,7 +14,6 @@ vi.mock('../src/lib/api/endpoints', () => ({ apiGet: (...args: unknown[]) => api
 
 const queue = await import('../src/lib/queue');
 const { __setTimingForTest, ALARM_DRAIN, startRun, whenIdle } = queue;
-const { deleteEndedCampaigns } = await import('../src/lib/bulkbuy-sync');
 const { lookupWork } = await import('../src/lib/lookup');
 const { setPaused, trackItem } = await import('../src/lib/tracking');
 const storage = await import('../src/lib/storage');
@@ -45,6 +44,8 @@ let keyOf: (id: string) => string | null;
 /** 作品資料 API 的回應。 */
 let detail: (id: string) => Reply;
 let product: () => Reply | undefined;
+/** 每個請求送出後，時鐘往前走幾毫秒（請求要花時間）。 */
+let latency: (key: string) => number;
 
 const detailFor = (id: string, over: object = {}) => ok([{ ...DETAIL, workno: id, bulkbuy_key: keyOf(id), ...over }]);
 const sent = (key: string) => apiGet.mock.calls.filter(([k]) => k === key);
@@ -64,8 +65,11 @@ beforeEach(() => {
   keyOf = () => KEY;
   detail = (id) => detailFor(id);
   product = () => undefined;
+  latency = () => 0;
   apiGet.mockReset();
   apiGet.mockImplementation(async (key: string, p: { ids?: string[]; id?: string }): Promise<Reply> => {
+    const ms = latency(key);
+    if (ms > 0) vi.setSystemTime(Date.now() + ms);
     if (key === 'productDetail') return detail(p.id!);
     if (key === 'dlwatcher') return { ok: false, kind: 'http', status: 404 };
     return product() ?? ok(Object.fromEntries(p.ids!.map((id) => [id, { ...PRODUCT, bulkbuy_key: keyOf(id) }])));
@@ -120,6 +124,55 @@ describe('reading a campaign', () => {
     await round(6 * HOUR);
     expect(read()).toEqual(ids(12));
   });
+  it('keeps at least 1 second between requests, shared with the price checks and lookups', async () => {
+    vi.useRealTimers();
+    __setTimingForTest({ dlwatcherIntervalMs: 0 }); // 商品 API 用正式的 1 秒
+    const sentAt: [string, number][] = [];
+    const reply = apiGet.getMockImplementation()!;
+    apiGet.mockImplementation((key: string, p: object) => {
+      if (key !== 'dlwatcher') sentAt.push([key, performance.now()]);
+      return reply(key, p) as unknown;
+    });
+    keyOf = (id) => `set-${id}`;
+    await track(ids(2));
+    await startRun();
+    await vi.waitFor(() => expect(read()).toHaveLength(1), 5000);
+    const lookup = lookupWork('RJ00000777'); // 讀第二個活動時，臨時查詢也要排在後面
+    await whenIdle();
+    await lookup;
+    expect(sentAt.map(([key]) => key).sort()).toEqual(['productDetail', 'productDetail', 'productInfo', 'productInfo']);
+    const gaps = sentAt.slice(1).map(([, t], i) => t - sentAt[i]![1]);
+    // 送出的時間在 acquireSlot() 裡記，這裡晚一點點才記到：容許 20 毫秒
+    for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(980);
+  });
+  it('60 campaigns at once: 50 are read, once each, and the rest wait for room', async () => {
+    keyOf = (id) => `set-${id}`;
+    await track(ids(60));
+    for (let i = 0; i < 20; i++) await round(6 * HOUR);
+    expect(read()).toEqual(ids(50));
+    expect((await readBulkbuyCampaigns()).size).toBe(50);
+    // 活動結束、前 50 件不再帶代號：騰出位置，才讀剩下的
+    keyOf = (id) => (id > 'RJ00000050' ? `next-${id}` : null);
+    detail = (id) => detailFor(id, { bulkbuy_end: '2027-02-01 14:00:00' });
+    await round(END - Date.now());
+    await round(6 * HOUR);
+    await round(6 * HOUR);
+    expect(read()).toEqual(ids(60));
+    expect((await readBulkbuyCampaigns()).size).toBe(10);
+  });
+  it('makes room by dropping an ended campaign, not the one read longest ago', async () => {
+    keyOf = (id) => `set-${id}`;
+    await track(ids(50));
+    for (let i = 0; i < 10; i++) await round(6 * HOUR);
+    const campaigns = await readBulkbuyCampaigns();
+    const last = campaigns.get('set-RJ00000050')!;
+    campaigns.set(last.key, { ...last, offer: { ...last.offer!, endsAt: new Date(Date.now()).toISOString() } });
+    await writeStore({ bulkbuyCampaigns: campaigns });
+    keyOf = (id) => (id === 'RJ00000050' ? 'new' : `set-${id}`);
+    await round(6 * HOUR);
+    const kept = [...(await readBulkbuyCampaigns()).keys()];
+    expect(kept).toEqual([...ids(49).map((id) => `set-${id}`), 'new']);
+  });
   it('"__proto__" as a campaign key is stored and read back like any other', async () => {
     keyOf = () => '__proto__';
     await track(ids(1));
@@ -152,6 +205,28 @@ describe('failures only affect the campaign, never the price checks', () => {
     expect(sent('productInfo')).toHaveLength(2);
     expect(read()).toHaveLength(1);
   });
+  it('429: after an hour, checking prices by hand reads it and then the rest of the same round', async () => {
+    detail = () => ({ ok: false, kind: 'http', status: 429 });
+    keyOf = (id) => `set-${id}`;
+    await track(ids(3));
+    await round();
+    const recheck = async (ms: number) => {
+      vi.setSystemTime(NOW + ms);
+      await queue.requestChecks(['RJ00000003'], { awaitProduct: true });
+      await whenIdle();
+    };
+    await recheck(HOUR - 1);
+    expect(read()).toEqual(['RJ00000001']);
+    // 還是 429：再等 2 小時，剩下的也不送
+    await recheck(HOUR);
+    expect(read()).toEqual(['RJ00000001', 'RJ00000001']);
+    await recheck(3 * HOUR - 1);
+    expect(read()).toHaveLength(2);
+    detail = (id) => detailFor(id);
+    await recheck(3 * HOUR);
+    expect(read()).toEqual(['RJ00000001', 'RJ00000001', ...ids(3)]);
+    expect(sent('productInfo')).toHaveLength(5); // 這段時間沒有第二次定時查價
+  });
   it('429 twice: the second wait is 2 hours', async () => {
     detail = () => ({ ok: false, kind: 'http', status: 429 });
     await track(ids(2));
@@ -168,7 +243,7 @@ describe('failures only affect the campaign, never the price checks', () => {
     ['another campaign key', (id: string) => detailFor(id, { bulkbuy_key: 'other' })],
     ['0 items', (id: string) => detailFor(id, { bulkbuy_per_items: 0 })],
     ['a response that is too large', () => ({ ok: false, kind: 'tooLarge' }) as Reply],
-  ])('%s: 24 hours, then another work', async (_, reply) => {
+  ])('%s: 23 hours, then another work', async (_, reply) => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     detail = reply;
     await track(ids(2));
@@ -177,14 +252,27 @@ describe('failures only affect the campaign, never the price checks', () => {
       key: KEY,
       checkedAt: new Date(NOW).toISOString(),
       failures: 1,
-      nextTryAt: new Date(NOW + 24 * HOUR).toISOString(),
+      nextTryAt: new Date(NOW + 23 * HOUR).toISOString(),
     });
-    await round(24 * HOUR - 1);
+    await round(23 * HOUR - 1);
     expect(read()).toHaveLength(1);
     detail = (id) => detailFor(id);
     await round(1);
     expect(read()).toEqual(['RJ00000001', 'RJ00000002']);
     expect(await campaign()).toMatchObject({ failures: 0, offer: { discountRate: 70 } });
+  });
+  it('checking once a day: retried in the next round, even when that round is a little faster', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await track(ids(1));
+    detail = () => ok([]);
+    latency = (key) => ({ productInfo: 900, productDetail: 500 })[key] ?? 0;
+    await round();
+    expect((await campaign())?.checkedAt).toBe(new Date(NOW + 1400).toISOString());
+    latency = () => 100;
+    detail = (id) => detailFor(id);
+    await round(NOW + 24 * HOUR - Date.now());
+    expect(read()).toHaveLength(2);
+    expect(await campaign()).toMatchObject({ failures: 0, offer: { minItems: 4 } });
   });
   it('an unreadable campaign does not stop the other campaigns of the round', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -262,7 +350,7 @@ describe('which works trigger a read', () => {
 });
 
 describe('the end of a campaign', () => {
-  it('ended and carried by no work: deleted at the start and in every round', async () => {
+  it('ended and carried by no work: deleted in the next round', async () => {
     await track(ids(1));
     await round();
     keyOf = () => null;
@@ -277,12 +365,37 @@ describe('the end of a campaign', () => {
     await round();
     await round(END - Date.now());
     expect(read()).toHaveLength(2); // 上次請求是一週前
-    await deleteEndedCampaigns();
     expect(await campaign()).toMatchObject({ failures: 0, checkedAt: new Date(END).toISOString() });
     for (let i = 0; i < 3; i++) await round(6 * HOUR);
     expect(read()).toHaveLength(2);
     await round(6 * HOUR);
     expect(read()).toHaveLength(3);
+  });
+  it('checking once a day: read again in every round, even when that round is a little faster', async () => {
+    await track(ids(1));
+    await round();
+    latency = (key) => ({ productInfo: 900, productDetail: 500 })[key] ?? 0;
+    await round(END - Date.now());
+    expect(read()).toHaveLength(2);
+    latency = () => 100;
+    await round(END + 24 * HOUR - Date.now());
+    expect(read()).toHaveLength(3);
+  });
+  it('checking one work after the end does not read it with another work checked before the end', async () => {
+    await track(ids(2));
+    await round();
+    keyOf = () => null;
+    vi.setSystemTime(END + HOUR);
+    await queue.requestChecks(['RJ00000001'], { awaitProduct: true });
+    await whenIdle();
+    expect((await readSnapshots()).get('RJ00000002')?.bulkbuyKey).toBe(KEY); // 還是結束之前的快照
+    expect(read()).toHaveLength(1);
+    expect(await campaign()).toMatchObject({ failures: 0 });
+    // 重新查過之後 API 還是回傳這個代號（活動延長）：才再讀，用查過的那一件
+    keyOf = () => KEY;
+    await queue.requestChecks(['RJ00000002'], { awaitProduct: true });
+    await whenIdle();
+    expect(read()).toEqual(['RJ00000001', 'RJ00000002']);
   });
   it('an extended campaign gets the new end', async () => {
     await track(ids(1));

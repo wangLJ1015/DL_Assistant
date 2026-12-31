@@ -389,7 +389,7 @@ export async function writeStore(patch: StorePatch): Promise<void> {
   if (patch.couponSync) out[STORAGE_KEYS.couponSync] = patch.couponSync;
   if (patch.lastManualSyncAt) out[STORAGE_KEYS.lastManualSyncAt] = patch.lastManualSyncAt;
   if (patch.exchangeRate) out[STORAGE_KEYS.exchangeRate] = patch.exchangeRate;
-  // 最近讀過的放在最後面，超過上限時丟掉最久沒讀的
+  // 存滿時由 bulkbuy.ts 的 makeRoom() 決定丟掉哪些、要不要讀新的；這裡只保證不會超過上限
   if (patch.bulkbuyCampaigns) out[STORAGE_KEYS.bulkbuyCampaigns] = [...patch.bulkbuyCampaigns.values()].slice(-BULKBUY_MAX_CAMPAIGNS);
   if (Object.keys(out).length > 0) await browser.storage.local.set(out);
 }

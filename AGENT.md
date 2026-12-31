@@ -4,7 +4,7 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 
 **先讀這份，再依任務只讀規格裡相關的章節。** SPEC.md 加上 `docs/` 很長，不要整份讀，用 `grep -n "§4.1\|### 4.1"` 之類的方式找到章節再讀那一段。
 
-## 1. 目前狀態（2026-12-31）
+## 1. 目前狀態（2027-01-01）
 
 | 里程碑 | 狀態 |
 |---|---|
@@ -20,11 +20,11 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | M10 設定頁 `options.html`（查價週期、通知開關、不顯示作品名稱、隱私說明） | ✅ 完成，依審查修正（v0.33），PR #8 已合併 |
 | M11 儀表板的外觀（版面、摘要數字、淺色／深色／跟隨系統） | ✅ 完成，依審查修正（v0.36），PR #10 已合併 |
 | M12 清單的搜尋、篩選、排序與試算頁的封面圖、深淺色 | ✅ 完成，依審查修正（v0.38），PR #12 已合併 |
-| M13 合購活動（作品資料 API、儀表板的標示與篩選、試算頁的提示） | ✅ 完成（v0.42），還沒有獨立審查、還沒有合併；真的有活動的作品沒有在擴充功能裡實際看過 |
+| M13 合購活動（作品資料 API、儀表板的標示與篩選、試算頁的提示） | ✅ 完成，依審查修正（v0.43），PR #16 還沒有合併；真的有活動的作品沒有在擴充功能裡實際看過 |
 
 v1 的里程碑到 M9 為止，M10 補上規格有寫、但一直沒有介面的設定，M11、M12、M13 是使用者要求的改進；之後是 SPEC.md §9 的「第二階段（選做）」，要做哪一項由使用者決定。
 
-- **目前的工作**（2026-12-31）：PR #1～#15 全部合併（到 v0.41）。v0.42（M13 合購活動）在分支 `claude/m13-bulkbuy-campaigns-018ce1`，還沒有合併。之後的下一步由使用者決定；要等使用者親自核對的是第 8 節的登入狀態、優惠券、試算金額、合購。
+- **目前的工作**（2027-01-01）：PR #1～#15 全部合併（到 v0.41）。v0.42、v0.43（M13 合購活動與審查修正）在分支 `claude/m13-bulkbuy-campaigns-018ce1`（PR #16），還沒有合併。之後的下一步由使用者決定；要等使用者親自核對的是第 8 節的登入狀態、優惠券、試算金額、合購。
 - 開工前先 `git fetch`，從 `origin/main` 開新分支：本機的 `main` 常常落後，舊的功能分支都已經合併，不要接著用。
 - 規格版本：看 SPEC.md 第 3 行；每一版改了什麼看 CHANGELOG.md 最上面幾條。
 - `main` 在 GitHub（`wangLJ1015/DL_Assistant`）。CI（`.github/workflows/ci.yml`）在 push 與 PR 時跑格式、lint、型別、單元測試、建置、manifest 檢查，平常約 1 分鐘。一直停在 queued 時先看 githubstatus.com 的 Actions（2026-12-31 因為 GitHub 故障排了 4 個多小時），不要跳過 CI 合併。repo 沒有開 auto-merge，合併用 merge commit，使用者說了才合併。
@@ -122,7 +122,7 @@ node tests/e2e/check-context-menu.ts                           # 原生右鍵選
 - **設定頁寫的行為要對照程式**（M10 審查）：隱私與查價時機的說明直接抄規格，結果有兩句和實際不符。改了請求的時機（查價、臨時查詢、優惠券同步）時，要一起改 `options/App.tsx`、`SettingToggle.tsx` 的說明與 SPEC.md §3.3。
 - **金額**（v0.34）：儲存與計算一律用日圓，只在顯示時換算。頁面用 `<Money yen={…} />`，通知用 `moneyText()`；匯率在 storage 的 `exchangeRate`，還沒有時只寫日圓。實機驗證的假商品 API 只要有 `currency_price`，查價後畫面就會變成台幣；要核對日圓金額的腳本（m3、m8）把它拿掉。
 - **清單的篩選與排序**（v0.37）：儀表板與試算頁共用 `lib/work-list.ts`、`lib/search.ts`，表格標題的排序按鈕（v0.41，`dashboard/SortHeader.tsx`）和排序選單是同一個狀態，現價是不是史低一律用 `lowestState()`，不要各寫一份。清單最多 1,000 件：每一列（`Row`）與封面（`Cover`）都是 `memo`，傳進去的函式與物件要固定，不然每次打字都全部重畫；時間傳 `saleClock()`，不要直接傳 `nowMs`（按鍵、點擊都會更新）。
-- **合購活動**（v0.42）：要不要顯示、文字、下一個要讀的代號都在 `lib/bulkbuy.ts`（純函式），讀寫在 `lib/bulkbuy-sync.ts`，由 `queue.ts` 在商品 API 的佇列清空後叫用。失敗不能動到商品 API 的退避。頁面用 `useBulkbuyClock()` 取代 `useClock()`，活動到期時才會自己更新；`campaigns` 是 null 時（還沒讀到）不顯示。商品 API 的 fixture 帶著 `bulkbuy_key`，實機驗證與佇列測試不想多一次請求時要設成 null。
+- **合購活動**（v0.42）：要不要顯示、文字、下一個要讀的代號都在 `lib/bulkbuy.ts`（純函式），讀寫在 `lib/bulkbuy-sync.ts`，由 `queue.ts` 在商品 API 的佇列清空後叫用。失敗不能動到商品 API 的退避。重試與再讀的間隔是 23 小時，不要改成 24（v0.43，和 DLWatcher 相同的理由）；測這種間隔時要讓假時鐘在請求途中前進（`bulkbuy-queue.test.ts` 的 `latency`），時鐘不動測不出來。存滿 50 個時由 `makeRoom()` 決定丟哪些，還有作品帶著的不能丟，否則會變回「有合購活動」並一直重讀。頁面用 `useBulkbuyClock()` 取代 `useClock()`，活動到期時才會自己更新；`campaigns` 是 null 時（還沒讀到）不顯示。商品 API 的 fixture 帶著 `bulkbuy_key`，實機驗證與佇列測試不想多一次請求時要設成 null。
 - **發行日期**（v0.37）：`releasedAt` 是日本時間的 0 點，顯示用 `jstDate()`；用 `localDate()` 在台灣會變成前一天。
 - **顏色**（v0.35）：儀表板、試算頁、設定頁（v0.40）與共用元件用 `theme.css` 的語意顏色（`bg-surface`、`text-ink-muted`、`text-sale`…），不要直接寫 `text-gray-500`，深色模式換不掉。改顏色後跑 `tests/theme.test.ts` 與 `verify:m11`。儀表板預設跟隨系統，實機驗證要看顏色時先用 `Emulation.setEmulatedMedia` 固定深淺色。要讓別的頁面也有深色：`<html data-theme="system">` 加上 `ThemeProvider`，再把那一頁的灰階換掉。
 - **`sr-only` 是絕對定位**（v0.35 踩到）：放在會捲動的區塊裡時，外層要有 `relative`，不然窄視窗時整頁會跟著左右捲。
@@ -131,6 +131,7 @@ node tests/e2e/check-context-menu.ts                           # 原生右鍵選
 - **加入追蹤**：每一種加入方式都要經過 `startTracking()`（它會先試 `adoptLookup()`），不要直接呼叫 `requestChecks()`。
 - **導覽**：儀表板、試算、設定互相切換用 `goToPage()`（同一個分頁，v0.40），popup、通知、徽章用 `openTab()`。開分頁、連結只能用 `lib/nav.ts`、`WorkLink`、`NavLink`（品牌型別 `DlsiteNavUrl`／`ExtPageUrl`）；圖片只能用 `WorkImage`。ESLint 強制。
 - **實機驗證抓 CSP 違規**（M9 審查）：要 `Log.enable` 並看 `Log.entryAdded` 的 `source: 'security'`；`Runtime.exceptionThrown` 與 console.error 都看不到。開了別的分頁之後，截圖與滑鼠點擊前要先 `Page.bringToFront`，否則背景分頁會一直等。
+- **實機驗證「不帶 Cookie」**（v0.43）：全新的 profile 本來就沒有 cookie，`credentials` 改錯也會通過。要先用 `Storage.setCookies` 放一個假的，並用一個故意帶 cookie 的請求當對照組（`verify-m13.ts`）。
 - **日期**：只能在 `lib/dates.ts` 解析；DLsite 的時間是 JST、沒有年份（§5.5）。
 - **實機驗證**：Chrome 137 起正式版不支援 `--load-extension`，改用 CDP 的 `Extensions.loadUnpacked` 加 `--enable-unsafe-extension-debugging`。WXT 會在 `generateBundle` 之後再改寫檔案，需要最終檔案內容時用 `writeBundle`。
 - **測試不要依賴真的時鐘**（2026-12-26，`main` 的 CI 偶爾失敗）：連續查價的單元測試用假時鐘（`vi.useFakeTimers({ toFake: ['Date'] })`），每次查價前後往前走。兩次查價落在同一毫秒時，後一筆不會寫進 priceLog。截止日不要寫死成「現在之後的某一天」，過了那天測試就會失敗；實機驗證用 `verify-m4.ts` 的 `endAfterDays()` 這種相對日期。

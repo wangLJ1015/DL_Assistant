@@ -57,14 +57,14 @@ const DEFAULT_TIMING = {
   networkRetryMaxMs: HOUR,
   /** 處理中發生非預期的例外：這麼久之後才再試（避免 drain alarm 每 30 秒重送同一個請求）。 */
   errorRetryMs: 5 * MIN,
-  /** 讀合購活動時自己這邊出錯（寫入失敗等）：這麼久之內不再試，否則每次叫到都會重送同一個請求。 */
+  /** 讀合購活動時自己這邊出錯（寫入失敗等）：這麼久之內不再試，否則每次叫到都會重送同一個請求。service worker 重新啟動後會再試。 */
   bulkbuyErrorRetryMs: HOUR,
   /** chrome.alarms 的最短間隔。 */
   minAlarmMs: 30_000,
 };
 let timing = { ...DEFAULT_TIMING };
 
-/** 上一次讀合購活動時自己這邊出錯的時間（只在記憶體裡）。 */
+/** 上一次讀合購活動時自己這邊出錯的時間。只在記憶體裡：寫入失敗時本來就存不進去，service worker 重新啟動後就忘了。 */
 let bulkbuyErrorAt = -Infinity;
 
 /** 測試用：調整時間參數；不帶參數就還原。 */

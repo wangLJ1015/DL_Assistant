@@ -33,6 +33,7 @@ const DAY = 24 * HOUR;
 const at = (ms: number) => new Date(NOW + ms).toISOString();
 const workId = (n: number) => `RJ${String(5_000_000 + n).padStart(8, '0')}`;
 const LOOKUP = workId(50); // 沒有追蹤，只做臨時查詢
+const CONTROL = workId(90); // 對照組：腳本自己送的請求，故意帶 cookie
 /** DLsite 的時間格式（日本時間）。 */
 const jst = (ms: number) => new Date(ms + 9 * HOUR).toISOString().slice(0, 19).replace('T', ' ');
 /** 結束時間取整點：畫面寫的是前一分鐘。 */
@@ -120,7 +121,10 @@ async function main() {
   const cspViolations: string[] = [];
   /** 送出的順序：price（商品 API）、detail <作品編號>（作品資料 API）。 */
   const sent: string[] = [];
-  const badDetail: string[] = [];
+  /** 帶了 Cookie 或 Referer，或網址不對的請求。 */
+  const badRequests: string[] = [];
+  /** 對照組收到的標頭名稱。 */
+  let controlHeaders: string[] | undefined;
   let price = PRICE;
 
   try {
@@ -147,6 +151,12 @@ async function main() {
           body: Buffer.from(JSON.stringify(v)).toString('base64'),
         });
       if (u.protocol === 'chrome-extension:') return reply('Fetch.continueRequest', {});
+      const names = Object.keys(headers).map((h) => h.toLowerCase());
+      if (u.searchParams.get('workno') === CONTROL) {
+        controlHeaders = names;
+        return json([]);
+      }
+      if (u.host === 'www.dlsite.com' && (names.includes('cookie') || names.includes('referer'))) badRequests.push(url);
       if (u.host === 'www.dlsite.com' && u.pathname === '/maniax/product/info/ajax') {
         const ids = (u.searchParams.get('product_id') ?? '').split(',');
         sent.push('price');
@@ -170,8 +180,7 @@ async function main() {
       if (u.host === 'www.dlsite.com' && u.pathname === '/maniax/api/=/product.json') {
         const id = u.searchParams.get('workno') ?? '';
         sent.push(`detail ${id}`);
-        const names = Object.keys(headers).map((h) => h.toLowerCase());
-        if (method !== 'GET' || u.search !== `?workno=${id}` || names.includes('cookie') || names.includes('referer')) badDetail.push(url);
+        if (method !== 'GET' || u.search !== `?workno=${id}`) badRequests.push(url);
         const key = keys.get(id);
         if (key === 'set-busy') return json({}, 429);
         return json([
@@ -204,7 +213,28 @@ async function main() {
         .catch(() => undefined);
     });
     await cdp.send('Target.setDiscoverTargets', { discover: true });
-    await attachServiceWorker(cdp, EXT, { onAttach: intercept });
+    const worker = await attachServiceWorker(cdp, EXT, { onAttach: intercept });
+
+    // 全新的 profile 沒有 cookie，看不出有沒有真的不帶：先放一個假的 DLsite cookie，並確認故意帶的時候攔得到
+    await cdp.send('Storage.setCookies', {
+      cookies: [
+        {
+          name: 'fake_session',
+          value: 'test',
+          domain: '.dlsite.com',
+          path: '/',
+          secure: true,
+          httpOnly: true,
+          sameSite: 'None',
+          expires: NOW / 1000 + 3600,
+        },
+      ],
+    });
+    await evaluate(
+      cdp,
+      worker,
+      `fetch('https://www.dlsite.com/maniax/api/=/product.json?workno=${CONTROL}', { credentials: 'include' }).then((r) => r.status)`,
+    );
 
     const openTab = async (url: string) => {
       const { targetId } = (await cdp.send('Target.createTarget', { url: 'about:blank' })) as { targetId: string };
@@ -319,9 +349,14 @@ async function main() {
     const saved = await campaigns();
     const winter = saved.find((c) => c.key === 'set-winter');
     record(
-      '第一次查價：先查價格，再替每個活動各讀一次（4 件同活動只有一次請求），不帶 Cookie 與 Referer',
-      first.join() === `price,detail ${workId(1)},detail ${workId(5)}` && badDetail.length === 0,
+      '第一次查價：先查價格，再替每個活動各讀一次（4 件同活動只有一次請求）',
+      first.join() === `price,detail ${workId(1)},detail ${workId(5)}`,
       first.join(' → '),
+    );
+    record(
+      '瀏覽器裡有 DLsite 的 cookie 時，兩種請求都不帶 Cookie 與 Referer（對照組故意帶，看得到 Cookie）',
+      badRequests.length === 0 && controlHeaders?.includes('cookie') === true,
+      `對照組的標頭：${controlHeaders?.join('、') ?? '沒有收到'}`,
     );
     record(
       '讀到的件數、折扣、起訖時間存下來；代號不符的整筆不用',
@@ -355,6 +390,17 @@ async function main() {
       labels.join() === ['合購 70%', '合購 70%', '合購 70%', '合購 70%', '有合購活動', '有合購活動'].join() &&
         hover.every(([title, sr], i) => title === sr && title === (i < 4 ? FULL : '有合購活動')),
       labels.join('、'),
+    );
+    const { nodes } = (await cdp.send('Accessibility.getFullAXTree', {}, dash)) as {
+      nodes: { role?: { value: string }; name?: { value: string }; description?: { value: string } }[];
+    };
+    const described = nodes
+      .filter((n) => n.role?.value === 'button' && n.name?.value === '只看這些作品')
+      .map((n) => n.description?.value ?? '');
+    record(
+      '螢幕閱讀器讀得出每一行的「只看這些作品」是哪一個活動（Chrome 的無障礙樹）',
+      described.length === 2 && described.join('|') === lines.join('|'),
+      described.join(' | '),
     );
     await shoot(dash, 'dashboard-1280');
 
@@ -439,6 +485,29 @@ async function main() {
       unknown === '有合購活動' && (await text(known, '[data-testid="lookup-bulkbuy"]')) === FULL && details().length === 2,
       `${unknown}；活動請求共 ${details().length} 次`,
     );
+    // 暫停追蹤的作品用本機的舊快照回覆：內容不明時不寫，內容已知時照樣寫（同儀表板）
+    const setPaused = (n: number, paused: boolean) =>
+      evaluate(cdp, popup, `chrome.runtime.sendMessage({ type: 'setPaused', id: '${workId(n)}', paused: ${paused} })`);
+    const LINE = '[data-testid="lookup-bulkbuy"]';
+    const broken = await openTab(`${EXT}/lookup.html?id=${workId(6)}`);
+    await until(broken, `document.querySelector('${LINE}')`, 'lookup before pausing');
+    const active = await text(broken, LINE);
+    await setPaused(6, true);
+    await setPaused(2, true);
+    await until(broken, `!document.querySelector('${LINE}')`, 'line gone after pausing', 5000);
+    const pausedTabs = [await openTab(`${EXT}/lookup.html?id=${workId(6)}`), await openTab(`${EXT}/lookup.html?id=${workId(2)}`)];
+    for (const t of pausedTabs) await until(t, `document.querySelector('[data-testid="lookup-tracked"]')`, 'paused lookup');
+    await sleep(300);
+    const pausedTexts = [await text(broken, LINE), ...(await Promise.all(pausedTabs.map((t) => text(t, LINE))))];
+    record(
+      '查史低查到暫停追蹤的作品：內容不明的不寫「有合購活動」，已知的照樣寫',
+      active === '有合購活動' && pausedTexts[0] === '' && pausedTexts[1] === '' && pausedTexts[2] === FULL,
+      JSON.stringify([active, ...pausedTexts]),
+    );
+    const resumed = sent.length;
+    await setPaused(6, false);
+    await setPaused(2, false);
+    await poll(async () => (sent.length >= resumed + 2 ? true : undefined), 15_000, 'resumed works checked');
 
     // ---- 6. 429：只影響活動，價格照查 ----
     keys.set(workId(7), 'set-busy');
@@ -486,6 +555,66 @@ async function main() {
     }
     record('視窗寬 1280～375 時整頁不會左右捲，1024 以上表格也放得下', fits, widths.join('、'));
 
+    // 每一欄都有資料、金額是台幣加日圓的時候：開一個新的儀表板看，看完還原。
+    // 史低是前面查價記下的 ¥440，DLWatcher 的歷史只用來讓「建議」欄有內容
+    const kept = (await evaluate(cdp, popup, `chrome.storage.local.get(['snapshots', 'settings'])`)) as {
+      snapshots: Record<string, unknown>[];
+      settings: Record<string, unknown>;
+    };
+    const histories = TITLES.map((_, i) => ({
+      id: workId(i + 1),
+      lowest: { price: 990, start: at(-90 * DAY), end: at(-80 * DAY) },
+      sales: [],
+      curve: [],
+      regularPrice: 2772,
+      discountDaysLastYear: 200,
+      saleCount: 12,
+      fetchedAt: at(-1000),
+    }));
+    await evaluate(
+      cdp,
+      popup,
+      `new Promise((res, rej) => { const r = indexedDB.open('dl-assistant'); r.onerror = () => rej(r.error); r.onsuccess = () => { const db = r.result; const tx = db.transaction('history', 'readwrite'); for (const h of ${JSON.stringify(histories)}) tx.objectStore('history').put(h); tx.oncomplete = () => { db.close(); res(true); }; tx.onerror = () => rej(tx.error); }; })`,
+    );
+    await setLocal({
+      exchangeRate: { twdPerJpy: 0.20375, at: at(0) },
+      settings: { ...kept.settings, dlwatcherEnabled: true },
+      snapshots: kept.snapshots.map((s) => ({
+        ...s,
+        price: 1386,
+        officialPrice: 2772,
+        isDiscount: true,
+        discountRate: 50,
+        discountEnd: new Date(END).toISOString(),
+      })),
+    });
+    const full = await openTab(`${EXT}/dashboard.html`);
+    await width(full, 1024);
+    await until(full, `document.querySelectorAll('[data-testid="wait-suggest"]').length === 7`, 'full rows');
+    await cdp.send('Page.bringToFront', {}, full);
+    const row = await text(full, `tr[data-work-id="${workId(1)}"]`);
+    const twd: string[] = [];
+    let twdFits = true;
+    for (const w of [1280, 1024]) {
+      await width(full, w);
+      await sleep(150);
+      const [page, table] = (await evaluate(
+        cdp,
+        full,
+        `(() => { const d = document.documentElement; const b = document.querySelector('table').parentElement; return [d.scrollWidth - d.clientWidth, b.scrollWidth - b.clientWidth]; })()`,
+      )) as [number, number];
+      twdFits &&= page <= 0 && table <= 0;
+      twd.push(`${w}px ${page <= 0 && table <= 0 ? 'OK' : `整頁超出 ${page}、表格超出 ${table}`}`);
+      await shoot(full, `dashboard-twd-${w}`);
+    }
+    record(
+      '台幣金額、折扣、史低、截止時間、建議都有，再加上合購標籤：1024 以上表格還是放得下',
+      twdFits && ['NT$282', '¥1,386', '50% OFF', '合購 70%', '+NT$193', '通常還會更便宜'].every((t) => row.includes(t)),
+      `${twd.join('、')}；第一列：${row}`,
+    );
+    await setLocal(kept);
+    await evaluate(cdp, popup, `chrome.storage.local.remove('exchangeRate').then(() => true)`);
+
     // ---- 8. 頁面開著時到期：不用重新整理就消失，篩選回到全部 ----
     keys.delete(workId(7));
     await setValue(dash, SELECT, 'set-winter');
@@ -526,7 +655,15 @@ async function main() {
     const options = await openTab(`${EXT}/options.html`);
     await until(options, `document.body.textContent.includes('隱私')`, 'options');
     const privacy = (await evaluate(cdp, options, `document.body.textContent`)) as string;
-    record('設定頁的隱私說明寫到合購活動的請求', privacy.includes('追蹤的作品有合購活動時，會再用其中一件的編號讀一次活動內容'));
+    record(
+      '設定頁的隱私說明寫到合購活動的請求，包括結束後可能再讀',
+      privacy.includes('追蹤的作品有合購活動時，會再用其中一件的編號讀一次活動內容') && privacy.includes('隔 23 小時以上會再讀一次'),
+    );
+    record(
+      '整個過程的 DLsite 請求都不帶 Cookie 與 Referer，網址也只有預期的參數',
+      badRequests.length === 0,
+      badRequests.slice(0, 3).join(' | '),
+    );
 
     record(
       '頁面沒有拋錯、沒有 CSP 違規',

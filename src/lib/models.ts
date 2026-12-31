@@ -141,7 +141,7 @@ export const bulkbuyCampaignSchema = z
     failures: z.number().int().min(0).max(10_000),
     /** 失敗後，這個時間之前不再請求。 */
     nextTryAt: isoSchema.optional(),
-    /** 最近一次失敗是 429、5xx 或連不上：這一輪剩下的代號也不送（§3.1）。 */
+    /** 最近一次失敗是 429、5xx 或連不上：`nextTryAt` 之前，這一輪剩下的代號也不送（§3.1）。 */
     busy: z.literal(true).optional(),
   })
   .strict();

@@ -1,6 +1,6 @@
 // §2 F7、§6.2 儀表板：追蹤清單表格＋單一作品的走勢圖＋等待建議＋最近的通知。
 // 擴充功能頁面直接讀 storage（§4.2），寫入一律送訊息給 background。
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
 import { CouponPanel } from '../../components/CouponPanel';
 import { ExportButton } from '../../components/ExportButton';
@@ -463,16 +463,19 @@ function BulkbuyLines({
   selected: string | undefined;
   onSelect: (key: string | undefined) => void;
 }) {
+  const textId = useId();
   if (groups.length === 0) return null;
   return (
     <ul className="mb-3 space-y-1.5" aria-label="合購活動" data-testid="bulkbuy-lines">
-      {groups.slice(0, BULKBUY_LINES).map((g) => (
+      {groups.slice(0, BULKBUY_LINES).map((g, i) => (
         <li key={g.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-accent-soft px-4 py-2 text-sm">
-          <span>
+          <span id={`${textId}-${i}`}>
             {bulkbuyText(g)}（清單裡有 {g.works.length} 件）
           </span>
+          {/* 每一行的按鈕同名：用同一行的文字說明是哪一個活動。活動代號是外部字串，id 用序號 */}
           <button
             type="button"
+            aria-describedby={`${textId}-${i}`}
             className="text-xs whitespace-nowrap text-accent underline"
             onClick={() => onSelect(selected === g.key ? undefined : g.key)}
           >

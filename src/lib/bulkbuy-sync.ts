@@ -1,7 +1,7 @@
 // §3.1、§4.1 合購活動的讀取、寫入與刪除（background 專用，v0.42）。什麼時候讀由 queue.ts 決定，判斷在 bulkbuy.ts。
 import { apiGet } from './api/endpoints';
 import { parseBulkbuyResponse } from './api/product-detail';
-import { afterBulkbuyRead, nextBulkbuyRead, pruneCampaigns, type BulkbuyRead } from './bulkbuy';
+import { afterBulkbuyRead, makeRoom, nextBulkbuyRead, pruneCampaigns, type BulkbuyRead } from './bulkbuy';
 import { isRetryStatus } from './price-check';
 import { readBulkbuyCampaigns, readItems, readLastRunAt, readSnapshots, writeQueue, writeStore } from './storage';
 
@@ -11,7 +11,10 @@ export interface BulkbuyTarget {
   id: string;
 }
 
-/** 現在要讀哪一個活動。每次都由快照與存著的活動重新算，不另外記進度，service worker 被終止也不會漏掉或重複。 */
+/**
+ * 現在要讀哪一個活動。每次都由快照與存著的活動重新算，不另外記進度，service worker 被終止也不會漏掉；
+ * 請求送出後、寫回之前被終止的那一個，下次會再送一次。
+ */
 export async function nextBulkbuyTarget(): Promise<BulkbuyTarget | undefined> {
   const [items, snapshots, campaigns, lastRunAt] = await Promise.all([
     readItems(),
@@ -36,9 +39,11 @@ async function requestBulkbuy({ key, id }: BulkbuyTarget): Promise<BulkbuyRead> 
 export async function readBulkbuy(target: BulkbuyTarget): Promise<void> {
   const r = await requestBulkbuy(target);
   await writeQueue(async () => {
-    const campaigns = await readBulkbuyCampaigns();
-    const next = afterBulkbuyRead(campaigns.get(target.key), target.key, r, Date.now());
-    campaigns.delete(target.key); // 放到最後面：超過上限時丟掉最久沒讀的
+    let campaigns = await readBulkbuyCampaigns();
+    const now = Date.now();
+    const next = afterBulkbuyRead(campaigns.get(target.key), target.key, r, now);
+    if (!campaigns.has(target.key)) campaigns = makeRoom(await readItems(), await readSnapshots(), campaigns, now);
+    campaigns.delete(target.key); // 最近讀過的放在最後面
     campaigns.set(target.key, next);
     await writeStore({ bulkbuyCampaigns: campaigns });
   });
