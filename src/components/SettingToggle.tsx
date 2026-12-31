@@ -25,7 +25,7 @@ export function SettingToggle({ label, hint, checked, disabled, testId, onChange
       />
       <span>
         {label}
-        {hint && <span className="block text-xs text-gray-500">{hint}</span>}
+        {hint && <span className="block text-xs text-ink-muted">{hint}</span>}
       </span>
     </label>
   );
@@ -66,9 +66,9 @@ export function BadgeToggle({ settings, disabled, onChange }: SharedProps) {
 /** DLWatcher 被自動暫停時的說明與「重新開啟」（§3.6）。 */
 export function DlwatcherPausedNotice({ since, disabled, onResume }: { since: string; disabled?: boolean; onResume: () => void }) {
   return (
-    <p role="status" className="mt-2 rounded bg-amber-100 px-2 py-1 text-xs text-amber-900" data-testid="dlwatcher-paused">
+    <p role="status" className="mt-2 rounded bg-warn-soft px-2 py-1 text-xs text-warn" data-testid="dlwatcher-paused">
       DLWatcher 似乎已停止服務，已改用自己的紀錄（{localDate(since)} 自動暫停）。
-      <button type="button" className="ml-1 text-blue-700 underline" disabled={disabled} onClick={onResume}>
+      <button type="button" className="ml-1 text-accent underline" disabled={disabled} onClick={onResume}>
         重新開啟
       </button>
     </p>

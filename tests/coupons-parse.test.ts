@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CSS_FETCH_RE } from '../scripts/manifest-policy';
 import { couponInputSchema, type CouponInput } from '../src/lib/models';
-import { __regexForTest, detectAppliesToDiscounted, parseCouponList } from '../src/lib/coupons/parse';
+import { parseCouponList } from '../src/lib/coupons/parse';
+import { __regexForTest, detectAppliesToDiscounted } from '../src/lib/schema';
 import { couponSyncResultSchema } from '../src/lib/messages';
 
 const FIXTURE = readFileSync(join(import.meta.dirname, 'fixtures/coupon-list.json'), 'utf8');
@@ -195,13 +196,48 @@ describe('detectAppliesToDiscounted (§5.3)', () => {
     ['割引中の作品は併用不可', '【割引併用可】', false],
     ['割引対象作品を3本以上ご購入の場合', '', null],
     ['', '', null],
+    // 中文介面的券文（v0.40）。前三句是使用者帳號裡的券的原文（2026-12-31）
+    [
+      '購買1部作品即可使用本優惠券。 每次購買均可享有15％OFF的優惠。 本優惠券也可用於正在打折的作品。 不適用於全年齡PC軟體專區的作品。 本優惠券適用於同人專區（全年齡、男性向、乙女向/TL、BL、手機遊戲、AI生成）內含稅價格2,749日圓以內的作品。',
+      '對象作品15%OFF優惠券【可用於最高2,749日圓的同人作品】',
+      true,
+    ],
+    ['每次購買均可享有18%OFF的優惠。 本優惠券還可用於打折中的作品。 請注意，本優惠券無法用於部分週刊連載作品。', '', true],
+    [
+      '本優惠券是可用於翻譯作品的30%OFF優惠券。 購買3部作品即可使用本優惠券。 請注意，無法用於日文版原作。 部分作品不適用本優惠券。',
+      '',
+      null,
+    ],
+    ['本优惠券还可用于打折中的作品。', '', true],
+    ['適用於特價中的作品', '', true],
+    ['本優惠券也可用於正在打折的作品 不適用於全年齡PC軟體專區的作品', '', true],
+    ['本優惠券可用於打折中的作品。部分打折中的作品不適用。', '', true],
+    ['本優惠券不可用於打折中的作品。', '', false],
+    ['無法用於正在打折的作品', '', false],
+    ['不適用於折扣中的作品', '', false],
+    ['本優惠券無法適用於特價作品', '', false],
+    ['本优惠券不能用于打折中的作品', '', false],
+    ['打折中的作品無法使用', '', false],
+    ['打折中的作品除外', '', false],
+    ['本優惠券可用於打折中的作品以外的作品', '', null],
+    ['本優惠券可用於所有作品', '', null],
   ])('%s / %s → %s', (text, name, want) => {
     expect(detectAppliesToDiscounted(text, name)).toBe(want);
   });
 
   it('the regexes finish quickly on 100,000 hostile characters (§3.2.6)', () => {
     for (const re of Object.values(__regexForTest)) {
-      for (const unit of ['割引中の作品', '割引中の作品には', '割', '適用出来']) {
+      for (const unit of [
+        '割引中の作品',
+        '割引中の作品には',
+        '割',
+        '適用出来',
+        '不可以使用於正在打折中的',
+        '打折中的作品',
+        '適用於',
+        '不',
+        '打折',
+      ]) {
         const s = unit.repeat(Math.ceil(100_000 / unit.length));
         const t = performance.now();
         re.test(s);

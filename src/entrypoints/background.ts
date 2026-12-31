@@ -3,7 +3,7 @@ import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { handleContentMessage } from '../lib/content-handlers';
 import { handleContextMenuClick, installContextMenu } from '../lib/context-menu';
-import { clearCoupons, setCouponReserved, syncCouponsNow } from '../lib/coupons/sync';
+import { clearCoupons, deleteExpiredCoupons, setCouponReserved, syncCouponsNow } from '../lib/coupons/sync';
 import { lookupWork } from '../lib/lookup';
 import { classifyMessage, type ExtMessage, type SenderLike, type WriteReply } from '../lib/messages';
 import { ensureSchedule, handleAlarm } from '../lib/queue';
@@ -52,6 +52,9 @@ export default defineBackground(() => {
   void lockStorageToTrustedContexts();
   // §4.1：每次啟動都確認排程還在；上次查價途中被終止的話接著做。
   void ensureSchedule().catch(logError('排程檢查失敗'));
+
+  // §5.4：刪掉已經過期的券。
+  void deleteExpiredCoupons().catch(logError('刪除過期的券失敗'));
 
   // §4.1：所有監聽器在最上層同步註冊。
   // onStartup：瀏覽器啟動時喚醒 service worker，讓鎖定不必等到第一則訊息才生效。

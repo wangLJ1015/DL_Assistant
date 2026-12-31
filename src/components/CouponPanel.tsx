@@ -1,21 +1,25 @@
 // F14 優惠券：同步狀態與「立即同步」（popup、儀表板共用）、持有的券清單（儀表板）。
 // 券名與條件是外部資料，只當純文字顯示（§3.2.1）；不提供優惠券管理頁的連結（§3.4）。
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { couponConditionSummary, couponPeriod, invalidFieldsText, syncStatusView } from '../lib/coupons/status';
 import { isoToMs, localDate, localMonthDayTime, nowIso } from '../lib/dates';
 import { reasonText, send } from '../lib/ext-client';
 import type { Coupon, CouponSyncState } from '../lib/models';
 import { couponValueText } from '../lib/notify';
+import { nextChangeAt } from '../lib/planner/candidates';
 import { readCoupons, readCouponSync, STORAGE_KEYS } from '../lib/storage';
+import { useWakeAt } from './useClock';
 
 export interface CouponData {
   coupons: Coupon[];
   sync: CouponSyncState;
 }
 
+/** 持有的券與同步狀態。過期的不列出來，頁面開著時到期也會馬上拿掉（v0.40）；storage 裡的由 background 刪除。 */
 export function useCoupons(): CouponData | null {
   const [data, setData] = useState<CouponData | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     let alive = true;
     let seq = 0;
@@ -34,7 +38,12 @@ export function useCoupons(): CouponData | null {
       browser.storage.onChanged.removeListener(onChanged);
     };
   }, []);
-  return data;
+  useWakeAt(
+    useMemo(() => nextChangeAt(data?.coupons ?? [], [], nowMs), [data, nowMs]),
+    nowMs,
+    setNowMs,
+  );
+  return useMemo(() => data && { ...data, coupons: data.coupons.filter((c) => isoToMs(c.expiresAt) > nowMs) }, [data, nowMs]);
 }
 
 /** 按下「立即同步」後最多等多久（background 找分頁最多約 15 秒，content script 的請求 30 秒逾時）。 */
@@ -114,19 +123,16 @@ export function SyncStatus({ coupons, sync }: CouponData) {
   );
 }
 
-const PERIOD_LABEL = { expired: '已過期', upcoming: '尚未開始' } as const;
-
 function CouponRow({ c, now }: { c: Coupon; now: string }) {
-  const period = couponPeriod(c, now);
   return (
-    <li className={`px-4 py-3 ${period === 'expired' ? 'text-ink-muted' : ''}`} data-testid="coupon">
+    <li className="px-4 py-3" data-testid="coupon">
       <div className="flex items-baseline justify-between gap-3">
         <span className="min-w-0 break-words">
           <span className="mr-2 font-bold">{couponValueText(c)}</span>
           {c.name}
         </span>
         <span className="shrink-0 text-xs text-ink-muted">
-          {period !== 'active' && <span className="mr-1 rounded bg-line px-1 text-ink-soft">{PERIOD_LABEL[period]}</span>}
+          {couponPeriod(c, now) === 'upcoming' && <span className="mr-1 rounded bg-line px-1 text-ink-soft">尚未開始</span>}
           {localDate(c.expiresAt)} {localMonthDayTime(c.expiresAt).split(' ')[1]} 到期
         </span>
       </div>

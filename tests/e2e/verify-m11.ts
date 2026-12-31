@@ -303,7 +303,7 @@ async function main() {
       coupons: [
         couponOf('春の感謝祭クーポン'),
         couponOf('同人限定 400円OFF', { kind: 'price', value: 400, minSpend: 2000, multiUse: false, expiresAt: at(3 * DAY) }),
-        couponOf('用不到的券', { plannerUsable: false, unusableReason: '看不懂使用條件', expiresAt: at(-HOUR) }),
+        couponOf('用不到的券', { plannerUsable: false, unusableReason: '看不懂使用條件', expiresAt: at(5 * DAY) }),
       ],
       couponSync: { lastSuccessAt: at(-HOUR), lastResultAt: at(-HOUR), lastResult: 'ok', invalidCount: 0 },
       recentNotifications: [
@@ -337,6 +337,8 @@ async function main() {
     await systemScheme(dash, 'dark');
     await sleep(300);
     follow.push(await pageColor(dash));
+    // 圖表換色要重建，電腦忙的時候會慢一點：等到畫好再數
+    await poll(async () => ((await pixels(dash, [152, 135, 239])) > 100 ? true : undefined), 5000, 'dark chart').catch(() => undefined);
     const darkLine = [await pixels(dash, [152, 135, 239]), await pixels(dash, [124, 58, 237])];
     record(
       '預設跟隨系統：系統切換深淺色時，頁面馬上跟著變（§2 F7）',
@@ -563,8 +565,35 @@ async function main() {
       (await until(dash, `document.documentElement.dataset.theme === 'light'`, 'dashboard follows', 5000)) &&
         (await stored(dash)) === 'light',
     );
-    await pick(dash, 'dark');
-    await until(dash, `document.documentElement.dataset.theme === 'dark'`, 'back to dark', 5000);
+
+    // ---- 設定頁也用同一個設定（v0.40）----
+    const options = await openTab(`${EXT}/options.html`);
+    await systemScheme(options, 'light');
+    await until(options, `document.querySelector('[data-testid="check-interval"]')`, 'options');
+    const optionsLook: string[] = [];
+    let optionsOk = true;
+    for (const mode of ['light', 'dark'] as const) {
+      await pick(dash, mode);
+      const same = await until(options, `document.documentElement.dataset.theme === '${mode}'`, `options ${mode}`, 5000);
+      await cdp.send('Page.bringToFront', {}, options);
+      await sleep(400);
+      const a = (await evaluate(cdp, options, LOW_CONTRAST)) as { seen: number; bad: string[] };
+      const color = await pageColor(options);
+      optionsOk &&= same && a.seen > 30 && a.bad.length === 0 && color === (mode === 'dark' ? DARK_PAGE : LIGHT_PAGE);
+      optionsLook.push(`${mode} ${color} ${a.seen} 段${a.bad.length ? `，不足：${a.bad.slice(0, 8).join(' / ')}` : ''}`);
+      await shoot(options, `options-${mode}`);
+    }
+    record('儀表板改了深淺色，開著的設定頁跟著變，文字都看得清楚', optionsOk, optionsLook.join('；'));
+    await pick(options, 'light');
+    const fromOptions = await until(dash, `document.documentElement.dataset.theme === 'light'`, 'dashboard follows options', 5000);
+    await pick(options, 'dark');
+    record(
+      '在設定頁也能切換，儀表板跟著變；其他設定不受影響',
+      fromOptions &&
+        (await until(dash, `document.documentElement.dataset.theme === 'dark'`, 'back to dark', 5000)) &&
+        (await stored(dash)) === 'dark' &&
+        !(await evaluate(cdp, options, `!!document.querySelector('[data-testid="settings-error"]')`)),
+    );
 
     // ---- 8. 其他頁面維持淺色 ----
     const lookup = await openTab(`${EXT}/lookup.html?id=${REAL}`);

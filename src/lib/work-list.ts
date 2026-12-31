@@ -16,6 +16,14 @@ export interface ListedWork {
   /** 折扣 %；沒有打折是 0。 */
   discountRate: number | undefined;
   releasedAt: string | undefined;
+  /** 原價；目前查不到的也有（表格照樣顯示上次的）。 */
+  officialPrice: number | undefined;
+  /** 史低（DLWatcher 與自己的紀錄取低）。 */
+  lowest: number | undefined;
+  /** 現價比史低高多少日圓：同價是 0，創新低是負數。「距史低」寫「—」的沒有值。 */
+  aboveLowest: number | undefined;
+  /** 特價的截止時間；沒有打折、截止時間不明或異常的沒有值。 */
+  discountEnd: string | undefined;
   atLowest: boolean;
 }
 
@@ -30,21 +38,33 @@ export interface WorkSource {
 
 export function toListedWork(w: WorkSource, settings: Settings, nowMs: number): ListedWork {
   const s = w.snapshot?.available ? w.snapshot : undefined;
+  const onSale = s !== undefined && isOnSale(s, nowMs);
+  const low = summarizeLowest(w.history, w.log, settings);
+  const state = lowestState(s, low, w.log, nowMs);
   return {
     id: w.id,
     title: w.title,
     addedAt: w.addedAt,
     price: s?.price,
-    discountRate: s && (isOnSale(s, nowMs) ? s.discountRate : 0),
+    discountRate: s && (onSale ? s.discountRate : 0),
     releasedAt: w.snapshot?.releasedAt,
-    atLowest: isAtLowest(lowestState(s, summarizeLowest(w.history, w.log, settings), w.log, nowMs)),
+    officialPrice: w.snapshot?.officialPrice,
+    lowest: low.best?.price,
+    aboveLowest: s && low.best && (state === 'above' || isAtLowest(state)) ? s.price - low.best.price : undefined,
+    discountEnd: onSale && !s.discountEndStale ? s.discountEnd : undefined,
+    atLowest: isAtLowest(state),
   };
 }
 
-export type SortKey = 'added' | 'price' | 'discount' | 'released';
+export type SortKey = 'added' | 'price' | 'discount' | 'released' | 'official' | 'lowest' | 'distance' | 'ending';
 export type SortOrder = `${SortKey}-${'desc' | 'asc'}`;
 
-export const SORT_OPTIONS: readonly { order: SortOrder; label: string }[] = [
+export interface SortOption {
+  order: SortOrder;
+  label: string;
+}
+/** 儀表板與試算頁都有的排序。 */
+export const SORT_OPTIONS: readonly SortOption[] = [
   { order: 'added-desc', label: '加入時間：新到舊' },
   { order: 'added-asc', label: '加入時間：舊到新' },
   { order: 'price-desc', label: '價格：高到低' },
@@ -54,18 +74,35 @@ export const SORT_OPTIONS: readonly { order: SortOrder; label: string }[] = [
   { order: 'released-desc', label: '發行日期：新到舊' },
   { order: 'released-asc', label: '發行日期：舊到新' },
 ];
+/** 儀表板的選單：多了表格才有的欄位（v0.41），按表格標題排序時選單才顯示得出來。 */
+export const TABLE_SORT_OPTIONS: readonly SortOption[] = [
+  ...SORT_OPTIONS,
+  { order: 'official-desc', label: '原價：高到低' },
+  { order: 'official-asc', label: '原價：低到高' },
+  { order: 'lowest-desc', label: '史低：高到低' },
+  { order: 'lowest-asc', label: '史低：低到高' },
+  { order: 'distance-desc', label: '距史低：遠到近' },
+  { order: 'distance-asc', label: '距史低：近到遠' },
+  { order: 'ending-desc', label: '折扣截止：晚到早' },
+  { order: 'ending-asc', label: '折扣截止：早到晚' },
+];
+export const sortLabel = (order: SortOrder): string => TABLE_SORT_OPTIONS.find((o) => o.order === order)?.label ?? order;
 
 const VALUE: Record<SortKey, (w: ListedWork) => number | string | undefined> = {
   added: (w) => w.addedAt,
   price: (w) => w.price,
   discount: (w) => w.discountRate,
   released: (w) => w.releasedAt,
+  official: (w) => w.officialPrice,
+  lowest: (w) => w.lowest,
+  distance: (w) => w.aboveLowest,
+  ending: (w) => w.discountEnd,
 };
-const keyOf = (order: SortOrder) => order.slice(0, order.indexOf('-')) as SortKey;
+export const sortKeyOf = (order: SortOrder) => order.slice(0, order.indexOf('-')) as SortKey;
 
 /** 沒有值的不論高到低、低到高都排在最後；相同時維持原本的順序。ISO 時間格式固定，直接比字串。 */
 export function sortWorks<T extends ListedWork>(works: readonly T[], order: SortOrder): T[] {
-  const value = VALUE[keyOf(order)];
+  const value = VALUE[sortKeyOf(order)];
   const sign = order.endsWith('desc') ? -1 : 1;
   return [...works].sort((a, b) => {
     const [x, y] = [value(a), value(b)];
@@ -81,6 +118,12 @@ export interface WorkFilter {
 }
 export const NO_FILTER: WorkFilter = { query: '', lowestOnly: false, order: 'added-desc' };
 
+/** 按表格標題的排序按鈕：低到高 → 高到低 → 回到預設。目前用別的欄位排序時從低到高開始。 */
+export function nextColumnOrder(current: SortOrder, key: SortKey): SortOrder {
+  if (current === `${key}-asc`) return `${key}-desc`;
+  return current === `${key}-desc` ? NO_FILTER.order : `${key}-asc`;
+}
+
 export interface WorkListResult<T> {
   works: T[];
   /** 沒有名稱完全符合的，列出的是相近的。 */
@@ -93,6 +136,6 @@ export interface WorkListResult<T> {
 export function applyWorkFilter<T extends ListedWork>(works: readonly T[], filter: WorkFilter): WorkListResult<T> {
   const { found, similar } = searchWorks(works, filter.query);
   const kept = filter.lowestOnly ? found.filter((w) => w.atLowest) : found;
-  const value = VALUE[keyOf(filter.order)];
+  const value = VALUE[sortKeyOf(filter.order)];
   return { works: sortWorks(kept, filter.order), similar, unsortable: kept.filter((w) => value(w) === undefined).length };
 }

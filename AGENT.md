@@ -15,7 +15,7 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 | M5 儀表板（表格、走勢圖、等待建議、最近的通知、`dashboard.html?n=` 篩選、列內管理） | ✅ 完成，依審查修正（v0.18），PR #3 已合併；走勢圖用 Chart.js |
 | M6 作品頁徽章與臨時查詢（徽章、「查史低」、popup 查詢、右鍵選單與 `lookup.html`） | ✅ 完成，依審查修正（v0.20），PR #4 已合併；徽章讓購買按鈕消失的問題已修正（v0.39），PR #13 已合併 |
 | M7 優惠券同步（content script 呼叫優惠券 API、同步鎖、立即同步、到期提醒、儀表板的券清單） | ✅ 完成，依審查修正（v0.25），PR #5 已合併；還沒有用登入的帳號核對 |
-| M8 購買試算（分單＋用券最佳化、`planner.html`、比較表、「留著不用」） | ✅ 完成，依審查修正（v0.27），PR #6 已合併；還沒有用真的券、真的購物車金額核對 |
+| M8 購買試算（分單＋用券最佳化、`planner.html`、比較表、「留著不用」） | ✅ 完成，依審查修正（v0.27），PR #6 已合併；中文券文在特價作品上用不到的問題已修正（v0.40）；只有 1 件作品、2 張券和 DLsite 的金額核對過 |
 | M9 匯出、台幣參考價（v0.34 起改成金額以台幣為主）、popup 的優惠摘要與最近的通知 | ✅ 完成，依審查修正（v0.31），PR #7 已合併 |
 | M10 設定頁 `options.html`（查價週期、通知開關、不顯示作品名稱、隱私說明） | ✅ 完成，依審查修正（v0.33），PR #8 已合併 |
 | M11 儀表板的外觀（版面、摘要數字、淺色／深色／跟隨系統） | ✅ 完成，依審查修正（v0.36），PR #10 已合併 |
@@ -23,7 +23,7 @@ DL_Assistant 是一個 Chrome（MV3）擴充功能：把 DLsite 加入購物車�
 
 v1 的里程碑到 M9 為止，M10 補上規格有寫、但一直沒有介面的設定，M11、M12 是使用者要求的儀表板與試算頁改進；之後是 SPEC.md §9 的「第二階段（選做）」，要做哪一項由使用者決定。
 
-- **沒有進行中的工作**（2026-12-31）：PR #1～#13 全部合併，沒有開著的 PR 或 issue。下一步由使用者決定；要等使用者親自核對的是第 8 節的登入狀態、優惠券、試算金額。
+- **目前的工作**（2026-12-31）：PR #1～#14 全部合併。v0.40（中文券文、同分頁切換、過期的券自動刪除、設定頁的深淺色）與 v0.41（表格標題的排序按鈕）在分支 `fix-coupon-zh-and-same-tab`（PR #15），還沒有合併。之後的下一步由使用者決定；要等使用者親自核對的是第 8 節的登入狀態、優惠券、試算金額。
 - 開工前先 `git fetch`，從 `origin/main` 開新分支：本機的 `main` 常常落後，舊的功能分支都已經合併，不要接著用。
 - 規格版本：看 SPEC.md 第 3 行；每一版改了什麼看 CHANGELOG.md 最上面幾條。
 - `main` 在 GitHub（`wangLJ1015/DL_Assistant`）。CI（`.github/workflows/ci.yml`）在 push 與 PR 時跑格式、lint、型別、單元測試、建置、manifest 檢查，平常約 1 分鐘。一直停在 queued 時先看 githubstatus.com 的 Actions（2026-12-31 因為 GitHub 故障排了 4 個多小時），不要跳過 CI 合併。repo 沒有開 auto-merge，合併用 merge commit，使用者說了才合併。
@@ -65,7 +65,7 @@ COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m7     # M7 實機驗證�
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m8     # M8 實機驗證（購買試算與 n=15 的計算時間，約 1 分鐘，不連網；M8_SCREENSHOT=<資料夾> 另存畫面）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m9     # M9 實機驗證（匯出、台幣顯示、popup 摘要，約 15 秒，不連網；M9_SCREENSHOT=<資料夾> 另存畫面）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m10    # M10 實機驗證（設定頁，約 40 秒，不連網；M10_SCREENSHOT=<資料夾> 另存畫面）
-COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m11    # M11 實機驗證（儀表板與試算頁的外觀與深淺色，不到 1 分鐘，不連網；M11_SCREENSHOT=<資料夾> 另存畫面）
+COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m11    # M11 實機驗證（儀表板、試算頁與設定頁的外觀與深淺色，不到 1 分鐘，不連網；M11_SCREENSHOT=<資料夾> 另存畫面）
 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm verify:m12    # M12 實機驗證（清單的搜尋、篩選、排序與試算頁的封面圖，約 30 秒，不連網；M12_SCREENSHOT=<資料夾> 另存畫面）
 node tests/e2e/check-context-menu.ts                           # 原生右鍵選單（Windows 桌面，會跳出 Chrome 視窗約 20 秒，不連網）
 ```
@@ -111,19 +111,21 @@ node tests/e2e/check-context-menu.ts                           # 原生右鍵選
 - **storage**：只有 background 寫入，所有讀改寫都經過 `writeQueue`。`storage.local` 用 `setAccessLevel('TRUSTED_CONTEXTS')` 鎖住，失敗會記在 `storage.session` 的 `storageLock`。讀回的資料一律再跑 zod 驗證。
 - **對外請求**：`apiGet(key, params)` → `assertAllowed()` 完全比對 origin、path、參數。CSP 的 `connect-src` 寫到路徑。DLsite 的 WAF 對奇怪的參數回 403 HTML。
 - **退避的「波」**（`queue.ts` 的 `waves`、`Slot`，M6 審查）：送請求一律先 `acquireSlot()`，回傳 null 就不能送；記錄結果時把 slot 一起傳進去，同一波的失敗才不會重複計算。DLWatcher 只能經過 `requestDlwatcher()`（同一件同時只有一個請求）。
-- **優惠券**（M7）：請求只由 content script 發（`src/content/coupons.ts`），要不要同步只由 background 決定（`requestCouponSync()`）。任何一頁 DLsite 都可能觸發一次，所以開 DLsite 假頁面的實機驗證腳本都要回應 `/home/mypage/coupon/list/ajax`。券適不適用某件作品用 `couponAppliesTo()`，M8 沿用。解析失敗的欄位記在 `couponSync.invalidFields`（只有名稱與代碼），儀表板會列出來，核對真的帳號時先看這裡。
+- **優惠券**（M7）：請求只由 content script 發（`src/content/coupons.ts`），要不要同步只由 background 決定（`requestCouponSync()`）。任何一頁 DLsite 都可能觸發一次，所以開 DLsite 假頁面的實機驗證腳本都要回應 `/home/mypage/coupon/list/ajax`。券適不適用某件作品用 `couponAppliesTo()`，M8 沿用。解析失敗的欄位記在 `couponSync.invalidFields`（只有名稱與代碼），儀表板會列出來，核對真的帳號時先看這裡。過期的券會自動刪除（v0.40，`deleteExpiredCoupons()`；頁面由 `useCoupons()` 先拿掉），實機驗證放過期的券時不會出現在畫面上。
+- **券文有中文也有日文**（v0.40）：使用者的 DLsite 是中文介面，券名與使用條件是中文。比對券文的規則（`schema.ts` 的 `detectAppliesToDiscounted()`）兩種都要寫，只用日文 fixture 測會漏掉。
+- **變數不要取名 `storage`**（v0.40 踩到）：`imports: false` 也擋不住，函式參數叫 `storage` 時，`wxt/storage` 會整包打進那一頁，`check-manifest` 會報 `unexpected https host wxt.dev`。改名就好，不要放寬檢查。
 - **購買試算**（M8）：`optimize()` 是純函式，試算頁與 worker 共用；改演算法一定要讓 `tests/planner.test.ts` 的暴力窮舉通過，標準答案不能呼叫程式裡的計算函式。13 件以上而且定額的一次性券超過 8 次時是近似（planner.md §12.2 第 6 步），畫面會說明。storage 的 `snapshots`、`items`、`coupons` 都是**陣列**，實機驗證直接寫 storage 時寫成物件會被整份丟掉。
 - **送訊息給分頁一定要有逾時**（M7 審查）：被 Chrome 凍結或停在 `alert()` 的分頁，`tabs.sendMessage` 不回覆也不報錯，`await` 會一直等。
 - **設定頁寫的行為要對照程式**（M10 審查）：隱私與查價時機的說明直接抄規格，結果有兩句和實際不符。改了請求的時機（查價、臨時查詢、優惠券同步）時，要一起改 `options/App.tsx`、`SettingToggle.tsx` 的說明與 SPEC.md §3.3。
 - **金額**（v0.34）：儲存與計算一律用日圓，只在顯示時換算。頁面用 `<Money yen={…} />`，通知用 `moneyText()`；匯率在 storage 的 `exchangeRate`，還沒有時只寫日圓。實機驗證的假商品 API 只要有 `currency_price`，查價後畫面就會變成台幣；要核對日圓金額的腳本（m3、m8）把它拿掉。
-- **清單的篩選與排序**（v0.37）：儀表板與試算頁共用 `lib/work-list.ts`、`lib/search.ts`，現價是不是史低一律用 `lowestState()`，不要各寫一份。清單最多 1,000 件：每一列（`Row`）與封面（`Cover`）都是 `memo`，傳進去的函式與物件要固定，不然每次打字都全部重畫；時間傳 `saleClock()`，不要直接傳 `nowMs`（按鍵、點擊都會更新）。
+- **清單的篩選與排序**（v0.37）：儀表板與試算頁共用 `lib/work-list.ts`、`lib/search.ts`，表格標題的排序按鈕（v0.41，`dashboard/SortHeader.tsx`）和排序選單是同一個狀態，現價是不是史低一律用 `lowestState()`，不要各寫一份。清單最多 1,000 件：每一列（`Row`）與封面（`Cover`）都是 `memo`，傳進去的函式與物件要固定，不然每次打字都全部重畫；時間傳 `saleClock()`，不要直接傳 `nowMs`（按鍵、點擊都會更新）。
 - **發行日期**（v0.37）：`releasedAt` 是日本時間的 0 點，顯示用 `jstDate()`；用 `localDate()` 在台灣會變成前一天。
-- **顏色**（v0.35）：儀表板、試算頁與共用元件用 `theme.css` 的語意顏色（`bg-surface`、`text-ink-muted`、`text-sale`…），不要直接寫 `text-gray-500`，深色模式換不掉。改顏色後跑 `tests/theme.test.ts` 與 `verify:m11`。儀表板預設跟隨系統，實機驗證要看顏色時先用 `Emulation.setEmulatedMedia` 固定深淺色。要讓別的頁面也有深色：`<html data-theme="system">` 加上 `ThemeProvider`，再把那一頁的灰階換掉。
+- **顏色**（v0.35）：儀表板、試算頁、設定頁（v0.40）與共用元件用 `theme.css` 的語意顏色（`bg-surface`、`text-ink-muted`、`text-sale`…），不要直接寫 `text-gray-500`，深色模式換不掉。改顏色後跑 `tests/theme.test.ts` 與 `verify:m11`。儀表板預設跟隨系統，實機驗證要看顏色時先用 `Emulation.setEmulatedMedia` 固定深淺色。要讓別的頁面也有深色：`<html data-theme="system">` 加上 `ThemeProvider`，再把那一頁的灰階換掉。
 - **`sr-only` 是絕對定位**（v0.35 踩到）：放在會捲動的區塊裡時，外層要有 `relative`，不然窄視窗時整頁會跟著左右捲。
 - **拿掉存過的欄位**（v0.34）：storage 的 schema 是 `.strict()`，直接刪掉欄位會讓舊資料整筆驗證失敗、被丟掉。停用的欄位要留在 schema 裡（例如 `priceTwd`）。
 - **zod 4 的 `z.unknown()` 會要求鍵存在**：外部資料裡可以省略的欄位要寫 `.optional()`。
 - **加入追蹤**：每一種加入方式都要經過 `startTracking()`（它會先試 `adoptLookup()`），不要直接呼叫 `requestChecks()`。
-- **導覽**：開分頁、連結只能用 `lib/nav.ts`、`WorkLink`、`NavLink`（品牌型別 `DlsiteNavUrl`／`ExtPageUrl`）；圖片只能用 `WorkImage`。ESLint 強制。
+- **導覽**：儀表板、試算、設定互相切換用 `goToPage()`（同一個分頁，v0.40），popup、通知、徽章用 `openTab()`。開分頁、連結只能用 `lib/nav.ts`、`WorkLink`、`NavLink`（品牌型別 `DlsiteNavUrl`／`ExtPageUrl`）；圖片只能用 `WorkImage`。ESLint 強制。
 - **實機驗證抓 CSP 違規**（M9 審查）：要 `Log.enable` 並看 `Log.entryAdded` 的 `source: 'security'`；`Runtime.exceptionThrown` 與 console.error 都看不到。開了別的分頁之後，截圖與滑鼠點擊前要先 `Page.bringToFront`，否則背景分頁會一直等。
 - **日期**：只能在 `lib/dates.ts` 解析；DLsite 的時間是 JST、沒有年份（§5.5）。
 - **實機驗證**：Chrome 137 起正式版不支援 `--load-extension`，改用 CDP 的 `Extensions.loadUnpacked` 加 `--enable-unsafe-extension-debugging`。WXT 會在 `generateBundle` 之後再改寫檔案，需要最終檔案內容時用 `writeBundle`。
@@ -144,7 +146,7 @@ src/entrypoints/dlsite-content.ts   content script 入口（F1、F2）
 src/entrypoints/popup/              popup（React）
 src/entrypoints/dashboard/          儀表板頁面（React＋Chart.js，M5）：表格、走勢圖、等待建議、最近的通知
 src/entrypoints/lookup/             右鍵查史低的小視窗 lookup.html（M6）
-src/entrypoints/planner/            購買試算頁 planner.html（M8）：App.tsx、WorkPicker.tsx（封面圖與資訊卡，M12）、usePlannerData.ts（資料與臨時查價）、usePlan.ts（何時重算）
+src/entrypoints/planner/            購買試算頁 planner.html（M8）：App.tsx、WorkPicker.tsx（封面圖與資訊卡，M12）、selection.ts（選好的作品記在 sessionStorage）、usePlannerData.ts（資料與臨時查價）、usePlan.ts（何時重算）
 src/entrypoints/options/            設定頁 options.html（M10；目錄名稱是 WXT 產生 options_ui 的約定）
 src/content/                        content script 的邏輯（原生 DOM）：cart.ts（F1、F2）、badge.ts（F8、F12 徽章）、coupons.ts（F14 請求）、sync-now.ts
 src/lib/api/endpoints.ts            apiGet、assertAllowed、端點表；唯一可以 fetch 的檔案
@@ -182,7 +184,7 @@ tests/e2e/                          CDP 實機驗證腳本
 - 徽章沒有在登入狀態的頁面上實際看過（未登入的電腦版與手機版在 v0.39 看過），要請使用者重新載入擴充功能後確認購買按鈕都在；電腦版用 Tab 鍵移動時會先到購買按鈕、再到徽章，和畫面順序不同（v0.39 審查的選做建議，沒有改）；真正的 popup 視窗沒有測過（只測過開在分頁裡的 `popup.html`）。
 - `limited_usage_count` 是已用次數還是剩餘次數還沒確認（planner.md §10.2 i），不能直接拿 `count >= limit` 當成用完。目前有次數上限的券照樣提醒、只寫出數字（v0.25，使用者決定）；使用者拿到這種券、比對用一次前後的數字之後，再改成用完就不提醒。
 - M7 的優惠券同步沒有用登入的帳號測過：要請使用者在自己的 Chrome 載入擴充功能，核對儀表板的券和「マイページ → クーポン管理」是否一致（verification.md「優惠券 API」）。不要為了核對去要使用者的登入資料，也不要打開 `/home/mypage/coupon`。
-- 購買試算的規則（planner.md §10.2）都還是預設值，沒有和 DLsite 購物車的金額比對過。最值得先確認的是 a（超過單價上限是不是整件不適用）、p（單價上限是不是只限同人作品）、b（沒寫清楚的券能不能用在特價中的作品）、h（整筆折抵券的門檻）。點數的算法也沒有核對過。
+- 購買試算的規則（planner.md §10.2）大多還是預設值；和 DLsite 購物車比對過的只有 1 件特價作品配 2 張折扣率券（2026-12-31，§10.1）。最值得先確認的是 a（超過單價上限是不是整件不適用）、p（單價上限是不是只限同人作品）、b（沒寫清楚的券能不能用在特價中的作品）、h（整筆折抵券的門檻）。點數的算法也沒有核對過。
 - 從 DLsite 購物車刪除作品**不會**取消追蹤：這是使用者確認過的行為（§2 F1），不是 bug。
 - repo 是公開的，但沒有 LICENSE；README 也還沒有畫面截圖。兩件都還沒問出結論，不要自己加。
 - 其他各里程碑的待確認項目見 `docs/verification.md` 裡的「未確認」。

@@ -42,7 +42,7 @@ import {
   type RuleState,
 } from './models';
 
-import { MAX_COUPONS } from './schema';
+import { detectAppliesToDiscounted, MAX_COUPONS } from './schema';
 
 export const STORAGE_KEYS = {
   settings: 'settings',
@@ -278,7 +278,10 @@ export function pruneNotified(m: Map<string, string>, nowMs: number): Map<string
 
 // ---- 優惠券（§5.3、§5.4）----
 
-/** 持有的券，以 key 為索引，順序同 API。逐筆驗證，不符的丟棄。 */
+/**
+ * 持有的券，以 key 為索引，順序同 API。逐筆驗證，不符的丟棄。
+ * 同步當時看不懂能不能用在特價中的作品的，用存著的券文再判斷一次：判斷規則更新後不必等下次同步（v0.40）。
+ */
 export async function readCoupons(): Promise<Map<string, Coupon>> {
   const got = await browser.storage.local.get(STORAGE_KEYS.coupons);
   const raw: unknown = got[STORAGE_KEYS.coupons];
@@ -286,7 +289,9 @@ export async function readCoupons(): Promise<Map<string, Coupon>> {
   if (!Array.isArray(raw)) return out;
   for (const v of raw.slice(0, MAX_COUPONS)) {
     const r = couponSchema.safeParse(v);
-    if (r.success && !out.has(r.data.key)) out.set(r.data.key, r.data);
+    if (!r.success || out.has(r.data.key)) continue;
+    const c = r.data;
+    out.set(c.key, { ...c, appliesToDiscounted: c.appliesToDiscounted ?? detectAppliesToDiscounted(c.conditionText, c.name) });
   }
   return out;
 }

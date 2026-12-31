@@ -53,6 +53,11 @@ export async function openTab(url: DlsiteNavUrl | ExtPageUrl): Promise<void> {
   await browser.tabs.create({ url });
 }
 
+/** 在同一個分頁換到擴充功能的另一頁（儀表板、試算、設定互相切換，v0.40）。popup、通知、徽章不能用，要用 openTab()。 */
+export function goToPage(url: ExtPageUrl): void {
+  window.location.assign(url);
+}
+
 /** F13 的小視窗（§7.1）。只開擴充功能自己的頁面。 */
 export async function openPopupWindow(url: ExtPageUrl): Promise<void> {
   await browser.windows.create({ type: 'popup', url, width: 420, height: 520 });

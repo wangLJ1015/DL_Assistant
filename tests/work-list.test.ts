@@ -3,7 +3,17 @@ import { describe, expect, it } from 'vitest';
 import { isAtLowest, lowestState, saleClock, saleEnded } from '../src/lib/deals';
 import { summarizeLowest } from '../src/lib/history';
 import { defaultSettings, type HistoryRecord, type PriceLogEntry, type PriceSnapshot } from '../src/lib/models';
-import { applyWorkFilter, NO_FILTER, SORT_OPTIONS, sortWorks, toListedWork, type ListedWork } from '../src/lib/work-list';
+import {
+  applyWorkFilter,
+  nextColumnOrder,
+  NO_FILTER,
+  SORT_OPTIONS,
+  sortLabel,
+  sortWorks,
+  TABLE_SORT_OPTIONS,
+  toListedWork,
+  type ListedWork,
+} from '../src/lib/work-list';
 
 const NOW = Date.parse('2026-12-27T00:00:00.000Z');
 const at = (days: number) => new Date(NOW + days * 86_400_000).toISOString();
@@ -76,8 +86,32 @@ describe('toListedWork', () => {
       price: 1000,
       discountRate: 50,
       releasedAt: at(-900),
+      officialPrice: 2000,
+      lowest: 1000,
+      aboveLowest: 0,
+      discountEnd: undefined,
       atLowest: true,
     });
+  });
+  it('the table columns sort by what they show (v0.41)', () => {
+    expect(list(snap({ price: 1200, discountEnd: at(2) }))).toMatchObject({ lowest: 1000, aboveLowest: 200, discountEnd: at(2) });
+    expect(list(snap({ price: 900 }))).toMatchObject({ aboveLowest: -100 }); // 創新低
+    // 「距史低」「折扣截止」寫「—」、「截止時間不明」、「截止時間異常」的都沒有值
+    expect(list(snap({ discountEnd: at(-1) }))).toMatchObject({ aboveLowest: undefined, discountEnd: undefined, lowest: 1000 });
+    expect(list(snap({ discountEnd: at(-9), discountEndStale: true }))).toMatchObject({ aboveLowest: 0, discountEnd: undefined });
+    expect(list(snap({ isDiscount: false, discountRate: 0, discountEnd: at(2) }))).toMatchObject({ discountEnd: undefined });
+    // 目前查不到：原價與史低照樣顯示
+    expect(list(snap({ available: false, discountEnd: at(2) }))).toMatchObject({
+      officialPrice: 2000,
+      lowest: 1000,
+      aboveLowest: undefined,
+      discountEnd: undefined,
+    });
+    expect(list(undefined)).toMatchObject({ officialPrice: undefined, lowest: 1000, aboveLowest: undefined, discountEnd: undefined });
+  });
+  it('has no distance when the only record is the current price', () => {
+    const alone = { id: ID, title: 'x', addedAt: at(-3), snapshot: snap(), history: undefined, log: [entry(1000, -4, 0)] };
+    expect(toListedWork(alone, defaultSettings(), NOW)).toMatchObject({ lowest: 1000, aboveLowest: undefined, atLowest: false });
   });
   it('an ended sale is not a discount', () =>
     expect(list(snap({ discountEnd: at(-1) }))).toMatchObject({ discountRate: 0, atLowest: false }));
@@ -98,6 +132,10 @@ const work = (id: string, over: Partial<ListedWork> = {}): ListedWork => ({
   price: 500,
   discountRate: 0,
   releasedAt: at(-100),
+  officialPrice: 500,
+  lowest: 500,
+  aboveLowest: 0,
+  discountEnd: undefined,
   atLowest: false,
   ...over,
 });
@@ -121,9 +159,34 @@ describe('sortWorks', () => {
     ['added-asc', 'adcb'],
   ] as const)('%s, missing values always last', (order, expected) => expect(ids(sortWorks(works, order))).toBe(expected));
 
-  it('offers every order exactly once', () => {
-    expect(new Set(SORT_OPTIONS.map((o) => o.order)).size).toBe(8);
-    expect(new Set(SORT_OPTIONS.map((o) => o.label)).size).toBe(8);
+  const columns = [
+    work('a', { officialPrice: 900, lowest: 90, aboveLowest: 0, discountEnd: at(3) }),
+    work('b', { officialPrice: undefined, lowest: undefined, aboveLowest: undefined, discountEnd: undefined }),
+    work('c', { officialPrice: 1100, lowest: 1000, aboveLowest: -100, discountEnd: at(10) }),
+    work('d', { officialPrice: 90, lowest: 200, aboveLowest: 1000, discountEnd: at(1) }),
+  ];
+  it.each([
+    ['official-desc', 'cadb'],
+    ['official-asc', 'dacb'],
+    ['lowest-desc', 'cdab'],
+    ['lowest-asc', 'adcb'],
+    ['distance-desc', 'dacb'],
+    ['distance-asc', 'cadb'],
+    ['ending-desc', 'cadb'],
+    ['ending-asc', 'dacb'],
+  ] as const)('%s, missing values always last', (order, expected) => expect(ids(sortWorks(columns, order))).toBe(expected));
+
+  it('offers every order exactly once; the planner only has the ones without a table', () => {
+    expect(SORT_OPTIONS).toHaveLength(8);
+    expect(new Set(TABLE_SORT_OPTIONS.map((o) => o.order)).size).toBe(16);
+    expect(new Set(TABLE_SORT_OPTIONS.map((o) => o.label)).size).toBe(16);
+    expect(sortLabel('ending-asc')).toBe('折扣截止：早到晚');
+  });
+  it('a column header goes low to high, high to low, then back to the default', () => {
+    expect(nextColumnOrder(NO_FILTER.order, 'distance')).toBe('distance-asc');
+    expect(nextColumnOrder('distance-asc', 'distance')).toBe('distance-desc');
+    expect(nextColumnOrder('distance-desc', 'distance')).toBe(NO_FILTER.order);
+    expect(nextColumnOrder('price-desc', 'distance')).toBe('distance-asc');
   });
   it('keeps the original order for equal values and does not change the input', () => {
     const same = [work('x'), work('y'), work('z')];

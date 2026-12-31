@@ -32,6 +32,8 @@ export function syncStatusView(state: CouponSyncState, count: number): SyncStatu
     case 'unreadable':
       return warn(`這次同步讀到 ${state.invalidCount} 張券，但全部無法解析，已保留上次的資料（${last}）`);
     case 'empty':
+      // 讀到 [] 之後，本機留著的券都過期刪掉了：沒有東西可以清
+      if (count === 0) return { text: `持有 0 張券（${last}）`, tone: 'info', canClear: false };
       return warn('這次同步沒有讀到任何券。如果你已登入而且券確實都用完了，按「清空本機的券」。', true);
   }
 }

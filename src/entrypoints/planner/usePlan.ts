@@ -1,12 +1,10 @@
 // 選的作品、券或設定改變時重算（§12）。
 import { useEffect, useMemo, useState } from 'react';
+import { useWakeAt } from '../../components/useClock';
 import type { Coupon, PriceSnapshot } from '../../lib/models';
 import { nextChangeAt, selectCoupons, unknownDiscountedCoupons, type ExcludedCoupon } from '../../lib/planner/candidates';
 import type { PlanRequest, PlanResult } from '../../lib/planner/optimize';
 import { runPlan } from '../../lib/planner/run';
-
-/** setTimeout 的上限（約 24.8 天）；更久以後的變動不等。 */
-const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 export interface PlanInput {
   works: PriceSnapshot[];
@@ -62,20 +60,11 @@ export function usePlan(input: PlanInput): PlanState {
   }, [request, key]);
 
   // 頁面開著的時候券到期、特價截止、有次數的券少一天：到那個時間重算
-  useEffect(() => {
-    const next = nextChangeAt(coupons, works, nowMs);
-    if (next === undefined) return;
-    const timer = setTimeout(() => setNowMs(Date.now()), Math.min(Math.max(next - Date.now(), 0) + 50, MAX_TIMEOUT_MS));
-    // 電腦睡眠過後計時器會晚到：切回這個分頁時補看一次
-    const onVisible = () => {
-      if (Date.now() >= next) setNowMs(Date.now());
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [contentKey, nowMs]);
+  useWakeAt(
+    useMemo(() => nextChangeAt(coupons, works, nowMs), [contentKey, nowMs]),
+    nowMs,
+    setNowMs,
+  );
 
   const current = done?.key === key;
   return { view: done?.view ?? null, computing: !current, failed: current && done.view === null, excluded, unknownDiscounted };

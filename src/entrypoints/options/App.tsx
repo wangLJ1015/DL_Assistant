@@ -2,11 +2,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
 import { BadgeToggle, DlwatcherPausedNotice, DlwatcherToggle, SettingToggle } from '../../components/SettingToggle';
+import { ThemeSwitch } from '../../components/Theme';
+import { BUTTON, CARD, FIELD } from '../../components/ui';
 import { reasonText, send, SETTINGS_TIMEOUT_MS } from '../../lib/ext-client';
 import { dlwatcherPausedSince } from '../../lib/history';
 import type { ExtMessage } from '../../lib/messages';
 import type { Settings } from '../../lib/models';
-import { extPageUrl, openTab } from '../../lib/nav';
+import { extPageUrl, goToPage } from '../../lib/nav';
 import { readSettings, STORAGE_KEYS } from '../../lib/storage';
 
 type RuleName = keyof Settings['rules'];
@@ -20,6 +22,9 @@ const RULES: readonly { rule: RuleName; label: string; hint: string }[] = [
 ];
 
 const INTERVALS = [1, 2, 3, 4, 6, 8, 12, 24];
+
+/** 逾時的那則之後還是可能生效，不能說成沒有儲存。 */
+const errorText = (reason: string) => (reason === 'timeout' ? `${reasonText(reason)}。` : `沒有儲存：${reasonText(reason)}`);
 
 function useSettings() {
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -60,8 +65,7 @@ function useSettings() {
       seq.current++;
       queue.current = queue.current.then(async () => {
         const r = await send(msg, SETTINGS_TIMEOUT_MS);
-        // 逾時的那則之後還是可能生效，不能說成沒有儲存
-        if (!r.ok) setError(r.reason === 'timeout' ? `${reasonText(r.reason)}。` : `沒有儲存：${reasonText(r.reason)}`);
+        if (!r.ok) setError(errorText(r.reason));
         if (--pending.current === 0) await load();
       });
     },
@@ -84,32 +88,32 @@ function useSettings() {
   );
   const resume = useCallback(() => submit({ type: 'resumeDlwatcher' }), [submit]);
 
-  return { settings, error, readFailed, change, changeRule, resume };
+  return { settings, error, setError, readFailed, change, changeRule, resume };
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="mb-4 rounded border border-gray-200 p-3" aria-label={title}>
-      <h2 className="font-bold">{title}</h2>
+    <section className={`${CARD} mb-4 px-4 py-3`} aria-label={title}>
+      <h2 className="text-base font-semibold">{title}</h2>
       {children}
     </section>
   );
 }
 
-const ALERT = 'rounded bg-amber-100 px-3 py-2 text-amber-900';
-const BUTTON = 'rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-700 hover:bg-gray-100';
+const PAGE = 'mx-auto max-w-2xl px-4 py-6 text-sm text-ink';
+const ALERT = 'rounded-xl bg-warn-soft px-4 py-2.5 text-warn';
 
 export function App() {
-  const { settings, error, readFailed, change, changeRule, resume } = useSettings();
+  const { settings, error, setError, readFailed, change, changeRule, resume } = useSettings();
   if (!settings)
     return (
-      <main className="mx-auto max-w-2xl p-4 text-sm text-gray-900">
+      <main className={PAGE}>
         {readFailed ? (
           <p role="alert" className={ALERT} data-testid="settings-error">
             讀不到設定，請重新整理這個頁面。
           </p>
         ) : (
-          <p className="text-gray-500">載入中…</p>
+          <p className="text-ink-muted">載入中…</p>
         )}
       </main>
     );
@@ -117,14 +121,17 @@ export function App() {
   const hours = settings.checkIntervalHours;
   const options = INTERVALS.includes(hours) ? INTERVALS : [...INTERVALS, hours].sort((a, b) => a - b);
   return (
-    <main className="mx-auto max-w-2xl p-4 text-sm text-gray-900">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h1 className="text-lg font-bold">DL_Assistant 設定</h1>
-        <button type="button" className={BUTTON} onClick={() => void openTab(extPageUrl('dashboard'))}>
-          開啟儀表板
-        </button>
-      </div>
-      <p className="mb-3 text-xs text-gray-500">改了就會儲存。</p>
+    <main className={PAGE}>
+      <header className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <h1 className="text-xl font-semibold tracking-tight">DL_Assistant 設定</h1>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <ThemeSwitch onError={(reason) => setError(errorText(reason))} />
+          <button type="button" className={BUTTON} onClick={() => goToPage(extPageUrl('dashboard'))}>
+            開啟儀表板
+          </button>
+        </div>
+      </header>
+      <p className="mb-3 text-xs text-ink-muted">改了就會儲存。</p>
       {/* 固定在畫面上方：在頁面下面改設定時也看得到為什麼開關彈回去 */}
       {(error || readFailed) && (
         <div role="alert" className={`sticky top-2 z-10 mb-3 space-y-1 shadow ${ALERT}`} data-testid="settings-error">
@@ -137,7 +144,7 @@ export function App() {
         <label className="mt-2 flex items-center gap-2">
           查價週期
           <select
-            className="rounded border border-gray-300 px-2 py-1"
+            className={`${FIELD} px-2 py-1.5`}
             data-testid="check-interval"
             value={hours}
             onChange={(e) => change({ checkIntervalHours: Number(e.target.value) })}
@@ -149,7 +156,7 @@ export function App() {
             ))}
           </select>
         </label>
-        <p className="mt-1 text-xs text-gray-500">
+        <p className="mt-1 text-xs text-ink-muted">
           只有 Chrome 開著時才會查價。改了之後重新計時；如果距離上次查價已經超過新的週期，很快就會先查一次。週期越短，對 DLsite
           的請求越多；DLWatcher 的資料不受影響，每件作品一天最多更新一次。
         </p>
@@ -166,10 +173,10 @@ export function App() {
             onChange={(on) => changeRule(rule, on)}
           />
         ))}
-        <p className="mt-2 text-xs text-gray-500">
+        <p className="mt-2 text-xs text-ink-muted">
           重新開啟後，已經符合條件的不會補發，下一次符合時才通知。DLWatcher 被自動暫停時的通知不能關閉。
         </p>
-        <div className="mt-3 border-t border-gray-200 pt-1">
+        <div className="mt-3 border-t border-line pt-1">
           <SettingToggle
             testId="hide-titles"
             label="通知不顯示作品名稱"
@@ -178,7 +185,7 @@ export function App() {
             onChange={(hideTitlesInNotifications) => change({ hideTitlesInNotifications })}
           />
         </div>
-        <p className="mt-3 text-xs text-gray-500">如果收不到通知，請確認 Windows 設定 → 系統 → 通知裡的 Google Chrome 已開啟。</p>
+        <p className="mt-3 text-xs text-ink-muted">如果收不到通知，請確認 Windows 設定 → 系統 → 通知裡的 Google Chrome 已開啟。</p>
       </Section>
 
       <Section title="史低與徽章">
@@ -190,14 +197,14 @@ export function App() {
       <Section title="購買試算">
         <p className="mt-2">
           試算用的設定（付款方式、沒寫清楚的券）在試算頁。
-          <button type="button" className={`ml-2 ${BUTTON}`} onClick={() => void openTab(extPageUrl('planner'))}>
+          <button type="button" className={`ml-2 ${BUTTON}`} onClick={() => goToPage(extPageUrl('planner'))}>
             開啟購買試算
           </button>
         </p>
       </Section>
 
       <Section title="隱私">
-        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-gray-700" data-testid="privacy">
+        <ul className="mt-2 list-disc space-y-1.5 pl-5 text-ink-soft" data-testid="privacy">
           <li>追蹤清單、查價紀錄、優惠券與設定都只存在這台電腦的 Chrome 裡。優惠券不會送給 DLWatcher，也不會匯出。</li>
           <li>
             DLsite 每次查價會收到要查的作品編號：追蹤清單，以及你按「查史低」或在購買試算加入的作品。查價不帶登入資訊，但 IP 和你瀏覽 DLsite

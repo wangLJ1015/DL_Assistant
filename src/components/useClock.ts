@@ -19,3 +19,23 @@ export function useClock(): number {
   }, []);
   return now;
 }
+
+/** setTimeout 的上限（約 24.8 天）；更久的先醒來一次再繼續等。 */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
+/** 到 `next` 那個時間（券到期、特價截止…）時更新 `nowMs`。 */
+export function useWakeAt(next: number | undefined, nowMs: number, setNowMs: (ms: number) => void): void {
+  useEffect(() => {
+    if (next === undefined) return;
+    const timer = setTimeout(() => setNowMs(Date.now()), Math.min(Math.max(next - Date.now(), 0) + 50, MAX_TIMEOUT_MS));
+    // 電腦睡眠過後計時器會晚到：切回這個分頁時補看一次
+    const onVisible = () => {
+      if (Date.now() >= next) setNowMs(Date.now());
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [next, nowMs, setNowMs]);
+}

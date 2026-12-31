@@ -247,7 +247,7 @@ async function main() {
       writeFileSync(join(SHOTS, `${name}.png`), Buffer.from(data, 'base64'));
     };
 
-    // ---- 1. §12.3 的例子：購物車 10 件、3 張可重複使用的券，另外放一張過期、一張還沒開始、一張不能試算的 ----
+    // ---- 1. §12.3 的例子：購物車 10 件、3 張可重複使用的券，另外放一張過期（不顯示）、一張還沒開始、一張不能試算的 ----
     const example: FakeWork[] = [
       { id: workId(1), price: 1000, genres: ['a'], onSale: true },
       { id: workId(2), price: 850, genres: ['b'], onSale: true },
@@ -297,10 +297,13 @@ async function main() {
       ex.orders.map((o) => `${o.coupon}:${o.ids.map((id) => id.slice(-2)).join(',')}`).join(' '),
     );
     const statusOf = (sid: string, key: string) => text(sid, `[data-coupon-key="${key}"] [data-testid="coupon-plan-status"]`);
-    const reasons = [await statusOf(page, 'OLD'), await statusOf(page, 'SOON'), await statusOf(page, 'ODD')];
+    const reasons = [await statusOf(page, 'SOON'), await statusOf(page, 'ODD')];
     record(
-      '過期、尚未開始、不能試算的券沒有列入，並寫出原因（§12.1）',
-      reasons[0] === '已過期，未列入' && reasons[1] === '尚未開始，未列入' && reasons[2] === '不能試算：條件無法解析',
+      '尚未開始、不能試算的券沒有列入，並寫出原因；過期的不列出來（§12.1）',
+      reasons[0] === '尚未開始，未列入' &&
+        reasons[1] === '不能試算：條件無法解析' &&
+        !(await has(page, '[data-coupon-key="OLD"]')) &&
+        (await text(page, '[data-testid="coupon-status"]')).includes('持有 5 張券'),
       reasons.join('／'),
     );
     record(
@@ -392,6 +395,49 @@ async function main() {
     record('超過 24 小時沒有同步時提示先同步（§12.1）', stale);
     await click(vague, '[data-testid="opt-unknown"]');
 
+    // ---- 4b. 中文介面的券文（使用者回報，v0.40）：以前同步時存成「不明」的，不用重新同步就算進去 ----
+    const zh = await scenario(
+      [{ id: workId(22), price: 2079, onSale: true }],
+      [
+        coupon('Z15', { value: 15, appliesToDiscounted: null, maxItemPrice: 2749, conditionText: '本優惠券也可用於正在打折的作品。' }),
+        coupon('Z18', { value: 18, appliesToDiscounted: null, conditionText: '本優惠券還可用於打折中的作品。' }),
+      ],
+    );
+    await click(zh, '[data-testid="add-cart"]');
+    const zhUsed = await until(zh, `${paidBest} === '¥1,705'`, 'Chinese coupon used');
+    record(
+      '中文券文寫「可用於打折中的作品」：特價中的作品用得到，也不再警告（§5.3）',
+      zhUsed && (await outcome(zh)).orders[0]?.coupon === 'Z18' && !(await has(zh, '[data-testid="warn-unknown"]')),
+      `${(await outcome(zh)).paid[2]}`,
+    );
+
+    // ---- 4c. 試算 → 儀表板 → 試算、試算 → 儀表板 → 設定 → 試算：同一個分頁，選好的作品還在（v0.40） ----
+    const pageCount = async () =>
+      ((await cdp.send('Target.getTargets')) as { targetInfos: { type: string }[] }).targetInfos.filter((t) => t.type === 'page').length;
+    const go = async (label: string, path: string, ready: string) => {
+      await evaluate(cdp, zh, `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '${label}').click()`);
+      return until(zh, `location.pathname === '/${path}.html' && document.querySelector('${ready}')`, `→ ${path}`);
+    };
+    const EXPORT = '[data-testid="export"]';
+    const PICK = '[data-testid="pick-cart"]';
+    await typeId(zh, EXTRA);
+    await until(zh, `${paidBest} === '¥2,842'`, 'tracked and untracked work');
+    const pagesBefore = await pageCount();
+    const asked = apiRequests.length;
+    const round1 = (await go('開啟儀表板', 'dashboard', EXPORT)) && (await go('購買試算', 'planner', PICK));
+    const kept1 = await until(zh, `${paidBest} === '¥2,842'`, 'selection kept after the dashboard');
+    const round2 =
+      (await go('開啟儀表板', 'dashboard', EXPORT)) &&
+      (await go('設定', 'options', '[data-testid="check-interval"]')) &&
+      (await go('開啟購買試算', 'planner', PICK));
+    const kept2 = await until(zh, `${paidBest} === '¥2,842'`, 'selection kept after the settings page');
+    const pagesAfter = await pageCount();
+    record(
+      '試算、儀表板、設定互相切換都在同一個分頁；選好的作品（含沒有追蹤的）還在，也沒有多送請求（§2 F15）',
+      round1 && kept1 && round2 && kept2 && pagesAfter === pagesBefore && apiRequests.length === asked,
+      `分頁 ${pagesBefore} → ${pagesAfter}，請求 ${asked} → ${apiRequests.length}`,
+    );
+
     // ---- 5. 頁面開著的時候券到期 ----
     const soonMs = Date.now() + 6000 - NOW;
     const expiring = await scenario([{ id: workId(21), price: 1000 }], [coupon('E', { value: 50, expiresAt: at(soonMs) })]);
@@ -400,8 +446,43 @@ async function main() {
     const droppedLater = await until(expiring, `${paidBest} === '¥1,000'`, 'coupon expired while open', 12_000);
     record(
       '頁面開著時券到期，會自動重算並不再用它（§12.1）',
-      usedFirst && droppedLater && Date.now() >= NOW + soonMs && (await statusOf(expiring, 'E')) === '已過期，未列入',
+      usedFirst &&
+        droppedLater &&
+        Date.now() >= NOW + soonMs &&
+        (await until(expiring, `!document.querySelector('[data-coupon-key="E"]')`, 'row gone', 3000)),
     );
+    // 背景程式啟動時把過期的券從 storage 刪掉（v0.40）。先停掉 service worker，再用一則訊息叫醒它
+    await store({ coupons: [coupon('E', { expiresAt: at(soonMs) }), coupon('KEEP')], settings: { reservedCouponKeys: ['E', 'KEEP'] } });
+    await cdp.send('ServiceWorker.enable', {}, driver).catch(() => undefined);
+    await cdp.send('ServiceWorker.stopAllWorkers', {}, driver);
+    await poll(
+      async () =>
+        ((await cdp.send('Target.getTargets')) as { targetInfos: { type: string; url: string }[] }).targetInfos.some(
+          (t) => t.type === 'service_worker' && t.url.startsWith(EXT),
+        )
+          ? undefined
+          : true,
+      10_000,
+      'service worker to stop',
+    );
+    const untouched = String(await read('coupons')).includes('"E"');
+    // 用已經不存在的券送訊息：只是叫醒背景程式，不會改到設定
+    await evaluate(cdp, driver, `chrome.runtime.sendMessage({ type: 'setCouponReserved', key: 'none', reserved: true }).then(() => true)`);
+    const left = await poll(
+      async () => {
+        const keys = (JSON.parse(String(await read('coupons'))) as { key: string }[]).map((c) => c.key);
+        return keys.includes('E') ? undefined : keys;
+      },
+      5000,
+      'expired coupon deleted',
+    ).catch(() => []);
+    const marks = (JSON.parse(String(await read('settings'))) as { reservedCouponKeys: string[] }).reservedCouponKeys;
+    record(
+      '背景程式啟動時刪掉過期的券與它的「留著不用」，沒到期的不動（§5.4）',
+      untouched && left.join() === 'KEEP' && marks.join() === 'KEEP',
+      `券=${left.join()}，留著不用=${marks.join()}`,
+    );
+    await store({ settings: { reservedCouponKeys: [] } });
 
     // ---- 6. 上限 15 件 ----
     const many = await scenario(

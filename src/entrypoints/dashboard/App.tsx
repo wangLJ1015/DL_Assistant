@@ -36,11 +36,12 @@ import {
   type Trend,
 } from '../../lib/history';
 import { countPriced, endsSoon, findDeals, lowestState, saleClock } from '../../lib/deals';
-import { extPageUrl, openTab } from '../../lib/nav';
+import { extPageUrl, goToPage } from '../../lib/nav';
 import { formatTwd, toTwd } from '../../lib/money';
 import { NOTICE_LABELS, resolveNotificationFilter } from '../../lib/notify';
 import { readItems, readRecentNotifications, readSettings, readSnapshots, readStorageLock, STORAGE_KEYS } from '../../lib/storage';
-import { applyWorkFilter, NO_FILTER, toListedWork, type WorkFilter } from '../../lib/work-list';
+import { applyWorkFilter, NO_FILTER, TABLE_SORT_OPTIONS, toListedWork, type SortKey, type WorkFilter } from '../../lib/work-list';
+import { SortHeader } from './SortHeader';
 import { TrendChart } from './TrendChart';
 
 interface Data {
@@ -209,6 +210,16 @@ function TargetEditor({ item, onError }: { item: TrackedItem; onError: (reason: 
 const REASON_WITH_TARGET: Record<string, string> = { ...REASON_TEXT, invalidTarget: '目標價請輸入 0～1,000,000 的整數' };
 const describe = (reason: string): string => REASON_WITH_TARGET[reason] ?? reasonText(reason) ?? '操作失敗，請稍後再試';
 
+/** 可以按標題排序的欄位，順序和表格相同。 */
+const SORTABLE_COLUMNS: readonly { label: string; sortKey: SortKey }[] = [
+  { label: '現價', sortKey: 'price' },
+  { label: '原價', sortKey: 'official' },
+  { label: '折扣', sortKey: 'discount' },
+  { label: '史低', sortKey: 'lowest' },
+  { label: '距史低', sortKey: 'distance' },
+  { label: '折扣截止', sortKey: 'ending' },
+];
+
 export function App() {
   const { data, dbOutdated } = useDashboardData();
   const lockFailed = useStorageLockFailed();
@@ -287,10 +298,10 @@ export function App() {
         </h1>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <ThemeSwitch onError={(reason) => setError(describe(reason))} />
-          <button type="button" className={BUTTON} onClick={() => void openTab(extPageUrl('planner'))}>
+          <button type="button" className={BUTTON} onClick={() => goToPage(extPageUrl('planner'))}>
             購買試算
           </button>
-          <button type="button" className={BUTTON} onClick={() => void openTab(extPageUrl('options'))}>
+          <button type="button" className={BUTTON} onClick={() => goToPage(extPageUrl('options'))}>
             設定
           </button>
           <ExportButton />
@@ -330,7 +341,14 @@ export function App() {
         </p>
       ) : (
         <>
-          <WorkFilterBar value={listFilter} onChange={setListFilter} total={rows.length} result={list} className="mb-3" />
+          <WorkFilterBar
+            value={listFilter}
+            onChange={setListFilter}
+            total={rows.length}
+            result={list}
+            sortOptions={TABLE_SORT_OPTIONS}
+            className="mb-3"
+          />
           {list.works.length === 0 ? (
             <NoMatch onClear={() => setListFilter((f) => ({ ...f, query: '', lowestOnly: false }))} />
           ) : (
@@ -340,12 +358,14 @@ export function App() {
                 <thead className="bg-raised text-xs whitespace-nowrap text-ink-muted">
                   <tr>
                     <th className="py-2.5 pr-3 pl-4 font-medium">作品</th>
-                    <th className="px-2 py-2.5 font-medium xl:px-3">現價</th>
-                    <th className="px-2 py-2.5 font-medium xl:px-3">原價</th>
-                    <th className="px-2 py-2.5 font-medium xl:px-3">折扣</th>
-                    <th className="px-2 py-2.5 font-medium xl:px-3">史低</th>
-                    <th className="px-2 py-2.5 font-medium xl:px-3">距史低</th>
-                    <th className="px-2 py-2.5 font-medium xl:px-3">折扣截止</th>
+                    {SORTABLE_COLUMNS.map((c) => (
+                      <SortHeader
+                        key={c.sortKey}
+                        {...c}
+                        order={listFilter.order}
+                        onSort={(order) => setListFilter((f) => ({ ...f, order }))}
+                      />
+                    ))}
                     <th className="px-2 py-2.5 font-medium xl:px-3">狀態</th>
                     <th className="sticky right-0 bg-raised py-2.5 pr-4 pl-2">
                       <span className="sr-only">展開走勢與設定</span>

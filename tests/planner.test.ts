@@ -671,6 +671,40 @@ describe('coupons parsed from the API fixture (§5.4)', () => {
   });
 });
 
+describe('a work on sale with coupons from a Chinese account (v0.40, reported by the user)', () => {
+  // RJ01739131（2026-12-31）：原價 ¥2,970、特價 ¥2,079，custom_genres 是空的。DLsite 顯示 18% 折 ¥374、15% 折 ¥311，20% 不能用。
+  // 券名、券文是使用者帳號的原文；condition_type 沒有看過原始回應，作品沒有活動分類，所以能用的券只可能是 site_ids。
+  const raw = (id: string, discount: string, maxPrice: string | null, info: string) => ({
+    coupon_id: id,
+    coupon_name: id,
+    discount_type: 'rate',
+    discount,
+    is_multiple_use: true,
+    condition_type: 'site_ids',
+    conditions: { site_ids: ['home', 'maniax'], maximum_applicable_price: maxPrice, price_sum: 0, post_condition: null },
+    condition_info: info,
+    start_date: '2026-12-01 00:00:00',
+    end_date: '2027-01-05 23:59:59',
+  });
+  const list = [
+    raw('all_dlsite_20peroff_20261225', '20', '1099', '本優惠券也可用於正在打折的作品。'),
+    raw('all_dlsite_15peroff_20261225', '15', '2749', '本優惠券也可用於正在打折的作品。<br>不適用於全年齡PC軟體專區的作品。'),
+    raw('ovs_in_18p_dec_tw_202612', '18', null, '本優惠券還可用於打折中的作品。<br>請注意，本優惠券無法用於部分週刊連載作品。'),
+  ];
+  const parsed = parseCouponList(JSON.stringify(list), (html) => html.replace(/<[^>]*>/g, ' '));
+  if (parsed.status !== 'ok') throw new Error(parsed.status);
+  const coupons = (parsed.coupons as Omit<Coupon, 'key' | 'syncedAt'>[]).map((c) => ({ ...c, key: c.id, syncedAt: at(0) }));
+  const works = [work(2079, { id: 'RJ01739131', ...sale, officialPrice: 2970, discountRate: 30, site: 'maniax', genres: [] })];
+
+  it('uses the 18% coupon and matches the amounts DLsite shows', () => {
+    const best = optimize(req(works, coupons));
+    expect(best.discount).toBe(374);
+    expect(best.orders.map((o) => o.couponKey)).toEqual(['ovs_in_18p_dec_tw_202612']);
+    expect(optimize(req(works, coupons.slice(0, 2))).discount).toBe(311);
+    expect(optimize(req(works, coupons.slice(0, 1))).discount).toBe(0);
+  });
+});
+
 describe('15 works (same data and amounts as verify-m8)', () => {
   const works = Array.from({ length: 15 }, (_, i) => work(700 + i * 110, { genres: [`g${i % 4}`, `h${i % 3}`] }));
   const reusable = Array.from({ length: 6 }, (_, i) =>

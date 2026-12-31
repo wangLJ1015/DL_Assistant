@@ -1,4 +1,4 @@
-// 儀表板與試算頁共用的樣式。
+// 儀表板、試算頁與設定頁共用的樣式。
 const BASE =
   'inline-flex items-center justify-center gap-1 rounded-lg text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50 aria-disabled:opacity-50';
 

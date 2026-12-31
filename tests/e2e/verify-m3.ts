@@ -239,6 +239,15 @@ async function main() {
       'some dlwatcher requests',
     );
     await cdp.send('ServiceWorker.enable', {}, ext).catch(() => undefined);
+    // 等送出的那一件記錄完再停：停在請求途中的話，那一件本來就要重查，不是這裡要測的
+    await poll(
+      async () => {
+        const { dlwatcher: q } = (await local(['queues'])).queues as { dlwatcher: { ids: string[]; nextIndex: number } };
+        return q.ids.slice(q.nextIndex).some((id) => dlwRequests.includes(id)) ? undefined : true;
+      },
+      10_000,
+      'requests recorded',
+    ).catch((e: unknown) => note('等不到', String(e)));
     const stoppedAt = Date.now();
     const doneBeforeStop = batch.filter((id) => dlwRequests.includes(id)).length;
     const stopped = await cdp
