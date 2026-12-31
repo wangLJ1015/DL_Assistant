@@ -75,7 +75,7 @@ const snapshotOf = (f: Fake, i: number) => ({
   officialPrice: Math.round(f.price! / (1 - f.rate! / 100)),
   isDiscount: f.rate! > 0,
   discountRate: f.rate!,
-  ...(f.rate! > 0 ? { discountEnd: at(5 * DAY), episode: { key: `e${i}`, startedAt: at(-2 * DAY) } } : {}),
+  ...(f.rate! > 0 ? { discountEnd: at(5 * DAY + ((i * 5) % 7) * HOUR), episode: { key: `e${i}`, startedAt: at(-2 * DAY) } } : {}),
   ...(f.released ? { releasedAt: new Date(`${f.released}T00:00:00+09:00`).toISOString() } : {}),
   pointRate: 5,
   couponFacts: { siteId: 'home', workType: 'SOU', customGenres: [], noReduction: false },
@@ -328,6 +328,75 @@ async function main() {
       '儀表板可以依加入時間、價格、折扣、發行日期排序，高到低與低到高都對；沒有資料的排在最後並說明',
       wrongDash.length === 0 && missingNote.includes('2 件沒有發行日期'),
       wrongDash.join('；') || missingNote,
+    );
+
+    // ---- 2b. 表格標題的排序按鈕（v0.41）----
+    await setValue(dash, ORDER, 'added-desc');
+    const header = (k: string) => `th[data-sort-key="${k}"] button`;
+    const marks = (await evaluate(
+      cdp,
+      dash,
+      `[...document.querySelectorAll('thead th')].map((th) => { const box = [...th.querySelectorAll('svg path')].map((p) => p.getBoundingClientRect()); const [up, down] = box; return { label: th.textContent.trim(), ok: box.length === 2 && up.bottom < down.top && Math.abs(up.x - down.x) < 0.1 && box.every((b) => b.width > 5 && Math.abs(b.height / b.width - Math.sqrt(3) / 2) < 0.02) && up.left >= th.querySelector('button').getBoundingClientRect().left }; })`,
+    )) as { label: string; ok: boolean }[];
+    record(
+      '現價、原價、折扣、史低、距史低、折扣截止旁邊有上下排成一直行的兩個正三角形，其他欄沒有（§2 F7）',
+      marks
+        .filter((m) => m.ok)
+        .map((m) => m.label)
+        .join() === '現價,原價,折扣,史低,距史低,折扣截止' && marks.length === 9,
+      marks.map((m) => `${m.label}${m.ok ? '▲▼' : ''}`).join('、'),
+    );
+    const COLUMNS: Record<string, [string, string]> = {
+      price: [EXPECTED['price-asc']!, EXPECTED['price-desc']!],
+      official: ['34R1265', '612R435'],
+      discount: [EXPECTED['discount-asc']!, EXPECTED['discount-desc']!],
+      lowest: ['432R165', '61R2345'],
+      distance: ['1346R25', '2R64135'],
+      ending: ['1462R35', '2641R35'],
+    };
+    const stateOf = (k: string) =>
+      evaluate(
+        cdp,
+        dash,
+        `(() => { const th = document.querySelector('th[data-sort-key="${k}"]'); const lit = [...th.querySelectorAll('path')].map((p) => getComputedStyle(p).opacity === '1').join(); return [th.ariaSort ?? 'none', document.querySelector('${ORDER}').value, document.querySelectorAll('th[aria-sort]').length, lit].join('|'); })()`,
+      ) as Promise<string>;
+    const wrongColumns: string[] = [];
+    await cdp.send('Page.bringToFront', {}, dash);
+    for (const [k, [asc, desc]] of Object.entries(COLUMNS)) {
+      for (const [want, state] of [
+        [asc, `ascending|${k}-asc|1|true,false`],
+        [desc, `descending|${k}-desc|1|false,true`],
+        [EXPECTED['added-desc']!, 'none|added-desc|0|true,true'],
+      ] as const) {
+        await press(dash, header(k));
+        await sleep(50);
+        const [got, now] = [await listed(dash), await stateOf(k)];
+        if (got !== want || now !== state) wrongColumns.push(`${k} ${got} ${now}（應為 ${want} ${state}）`);
+        if (k === 'distance' && want === asc) await shoot(dash, 'dashboard-sorted');
+      }
+    }
+    record(
+      '按標題的按鈕：低到高 → 高到低 → 回到預設，六欄都對；沒有值的排最後，上方的排序選單跟著變',
+      wrongColumns.length === 0,
+      wrongColumns.join('；'),
+    );
+    await press(dash, header('official'));
+    await press(dash, header('ending'));
+    await sleep(50);
+    const switched = await stateOf('ending');
+    const endingNote = await status(dash);
+    await evaluate(cdp, dash, `document.querySelector('${header('lowest')}').focus()`);
+    await key(dash, ' ', 32);
+    await sleep(50);
+    const byKey = await stateOf('lowest');
+    await setValue(dash, ORDER, 'price-desc');
+    record(
+      '換一欄時從低到高開始；用鍵盤也能按；從選單選時標題的三角形跟著亮，並說明排在最後的件數',
+      switched === 'ascending|ending-asc|1|true,false' &&
+        endingNote.includes('3 件沒有折扣截止時間，排在最後') &&
+        byKey === 'ascending|lowest-asc|1|true,false' &&
+        (await stateOf('price')) === 'descending|price-desc|1|false,true',
+      `${switched}；${endingNote}；${byKey}`,
     );
 
     // ---- 3. 搜尋與「只看史低」 ----
