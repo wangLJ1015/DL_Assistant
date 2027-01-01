@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useWakeAt } from '../../components/useClock';
 import type { Coupon, PriceSnapshot } from '../../lib/models';
 import { nextChangeAt, selectCoupons, unknownDiscountedCoupons, type ExcludedCoupon } from '../../lib/planner/candidates';
-import type { PlanRequest, PlanResult } from '../../lib/planner/optimize';
+import { worksWithBundles, type PlanBundle, type PlanRequest, type PlanResult } from '../../lib/planner/optimize';
 import { runPlan } from '../../lib/planner/run';
 
 export interface PlanInput {
@@ -12,6 +12,7 @@ export interface PlanInput {
   reservedKeys: string[];
   usePoints: boolean;
   treatUnknownAsUsable: boolean;
+  bundles: PlanBundle[];
 }
 export interface PlanView {
   request: PlanRequest;
@@ -29,16 +30,16 @@ export interface PlanState {
 }
 
 export function usePlan(input: PlanInput): PlanState {
-  const { works, coupons, reservedKeys, usePoints, treatUnknownAsUsable } = input;
+  const { works, coupons, reservedKeys, usePoints, treatUnknownAsUsable, bundles } = input;
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [done, setDone] = useState<{ key: string; view: PlanView | null } | null>(null);
 
   // 查價途中 storage 一直在變、內容卻沒變：用內容當 key，不重算
-  const contentKey = JSON.stringify([works, coupons, reservedKeys, usePoints, treatUnknownAsUsable]);
+  const contentKey = JSON.stringify([works, coupons, reservedKeys, usePoints, treatUnknownAsUsable, bundles]);
   const { request, excluded, unknownDiscounted } = useMemo(() => {
     const { usable, excluded } = selectCoupons(coupons, reservedKeys, nowMs);
-    const request: PlanRequest = { works, coupons: usable, nowMs, usePoints, treatUnknownAsUsable };
-    return { request, excluded, unknownDiscounted: unknownDiscountedCoupons(usable, works, nowMs) };
+    const request: PlanRequest = { works, coupons: usable, nowMs, usePoints, treatUnknownAsUsable, bundles };
+    return { request, excluded, unknownDiscounted: unknownDiscountedCoupons(usable, worksWithBundles(works, bundles), nowMs) };
     // contentKey 就是上面這些值的內容
   }, [contentKey, nowMs]);
   const key = `${nowMs}|${contentKey}`;

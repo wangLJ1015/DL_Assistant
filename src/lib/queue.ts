@@ -454,6 +454,12 @@ async function recordDlwatcherResult(id: string, r: DlwatcherOutcome | { kind: '
 const isBackingOff = (q: SourceQueue, b: BackoffEntry) =>
   (b.failures > 0 || b.networkFailures !== undefined || b.pausedUntil !== undefined) && readyAt(q, b) > Date.now();
 
+/** 現在查價會不會因為退避而送不出去（「重新抓取」用，v0.45）。 */
+export async function isProductBackingOff(): Promise<boolean> {
+  const [queues, backoff] = await Promise.all([readQueues(), readBackoff()]);
+  return isBackingOff(queues.productInfo, backoff.productInfo);
+}
+
 async function stepBulkbuy(target: BulkbuyTarget): Promise<void> {
   // 等時段的途中臨時查詢失敗、進入退避：這次不送，runDrain 會重新判斷
   if (!(await acquireSlot('productInfo', timing.maxInlineWaitMs))) return;
@@ -607,8 +613,11 @@ export async function enqueueDlwatcher(ids: readonly string[], opts: { front?: b
 
 // ---- 排程（§4.1）----
 
-/** 一輪查價：所有沒有暫停的追蹤作品排進商品 API 佇列；DLWatcher 一天最多更新一次。 */
-export async function startRun(): Promise<void> {
+/**
+ * 一輪查價：所有沒有暫停的追蹤作品排進商品 API 佇列；DLWatcher 一天最多更新一次。
+ * `awaitProduct`：等商品 API 查完才回傳每件的結果（同 requestChecks）。
+ */
+export async function startRun(opts: { awaitProduct?: boolean } = {}): Promise<Map<string, IdOutcome> | undefined> {
   const items = await readItems();
   const ids = [...items.values()].filter((i) => !i.paused).map((i) => i.id);
   // §6.1：notified 超過 180 天的紀錄在每次排程時刪除。§3.5：查過史低的作品編號留在 dlwatcherLastRequest，
@@ -627,7 +636,11 @@ export async function startRun(): Promise<void> {
   await deleteEndedCampaigns().catch((e: unknown) => console.error('[DL_Assistant] 刪除結束的合購活動失敗', e));
   await enqueue('productInfo', ids);
   await enqueueDlwatcher(ids);
+  const pending = opts.awaitProduct ? ids.map((id) => addWaiter(id)) : [];
   void kick();
+  if (!opts.awaitProduct) return undefined;
+  const outs = await Promise.all(pending);
+  return new Map(ids.map((id, i) => [id, outs[i]!]));
 }
 
 /** 依設定的週期建立（或重建）定時查價的 alarm。 */

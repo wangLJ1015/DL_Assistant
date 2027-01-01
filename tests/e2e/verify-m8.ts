@@ -527,7 +527,7 @@ async function main() {
         counter,
         `[...document.querySelectorAll('[data-testid="coupon-plan-status"]')].map((e) => e.textContent)`,
       )) as string[]
-    ).filter((t) => t.startsWith('一次性券較多，沒有考慮')).length;
+    ).filter((t) => t.startsWith('次數有限的券較多，沒有考慮')).length;
     record(
       '一次性券超過 8 張：選到效益最大的 ¥5,000 券，標示有 1 張沒有考慮（§9 M8、§12.2）',
       big.paid[2] === '¥7,622' &&

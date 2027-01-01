@@ -323,3 +323,23 @@ export function watchdog(name: string, timeoutMs: number, children: () => (Child
   t.unref();
   return () => clearTimeout(t);
 }
+
+/** 頁面上看得到的文字，和實際底色的對比不到 4.5 的列出來。停用中的控制項不算。 */
+export const LOW_CONTRAST = `(() => {
+  const parse = (c) => { const m = c.match(/[\\d.]+/g).map(Number); return { rgb: m.slice(0, 3), a: m[3] ?? 1 }; };
+  const lum = (rgb) => { const [r, g, b] = rgb.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const background = (el) => { for (let e = el; e; e = e.parentElement) { const c = parse(getComputedStyle(e).backgroundColor); if (c.a === 1) return c.rgb; if (c.a > 0) return null; } return [255, 255, 255]; };
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const bad = []; let seen = 0;
+  while (walker.nextNode()) {
+    const el = walker.currentNode.parentElement; const text = walker.currentNode.textContent.trim();
+    if (!text || el.closest('script, style, :disabled')) continue;
+    const box = el.getBoundingClientRect(); if (box.width <= 1 || box.height <= 1) continue;
+    const bg = background(el); const fg = parse(getComputedStyle(el).color).rgb;
+    seen++;
+    const [hi, lo] = bg ? [lum(bg), lum(fg)].sort((a, b) => b - a) : [0, 0];
+    const ratio = (hi + 0.05) / (lo + 0.05);
+    if (ratio < 4.5) bad.push(text.slice(0, 20) + ' ' + ratio.toFixed(2));
+  }
+  return { seen, bad };
+})()`;

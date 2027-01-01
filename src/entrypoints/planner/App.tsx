@@ -81,7 +81,15 @@ function Planner({ data, coupons, sync }: { data: PlannerData } & CouponData) {
     // 只在打開頁面時做一次
   }, []);
 
+  // 進行中而且內容已知的合購活動（v0.44）；還沒開始的 DLsite 沒有公布件數，算不出來
+  const bundles = campaigns
+    ? groupByBulkbuy(works.map((s) => ({ id: s.id, bulkbuy: bulkbuyOf(s, viewOf(s.id).paused, campaigns, nowMs) }))).flatMap(
+        ({ key, offer, works: list }) =>
+          offer ? [{ key, minItems: offer.minItems, discountRate: offer.discountRate, workIds: list.map((w) => w.id) }] : [],
+      )
+    : [];
   const plan = usePlan({
+    bundles,
     works,
     coupons,
     reservedKeys: settings.reservedCouponKeys,
@@ -428,20 +436,29 @@ const couponLabel = (c: Coupon | undefined) => (c ? `${couponValueText(c)} ${c.n
 /** F16：三種買法的金額。 */
 function Comparison({ view, coupons }: { view: PlanView; coupons: Coupon[] }) {
   const { request, result } = view;
-  const { single } = result;
+  const { single, none } = result;
+  const only = result.orders.length === 1 ? result.orders[0] : undefined;
   const rows: { id: string; name: ReactNode; off: number; points: number }[] = [
-    { id: 'none', name: '全部一起買，不用券', off: 0, points: result.basePoints },
+    {
+      id: 'none',
+      name: `全部一起買，不用券${none.bundled.length > 0 ? `（${none.bundled.length} 件用合購價）` : ''}`,
+      off: none.discount,
+      points: result.basePoints,
+    },
     {
       id: 'single',
       name: single
         ? `全部一起買，只用效果最好的一張券（${couponLabel(coupons.find((c) => c.key === single.couponKey))}）`
         : '全部一起買，只用一張券（沒有用得到的券）',
-      off: single?.discount ?? 0,
+      off: single?.discount ?? none.discount,
       points: single?.points ?? result.basePoints,
     },
     {
       id: 'best',
-      name: result.discount === 0 ? '最佳方案：不用券，一次結帳' : `最佳方案：分 ${result.orders.length} 筆結帳`,
+      name:
+        only && only.couponKey === null
+          ? `最佳方案：${only.bundled.length > 0 ? '用合購' : '不用券'}，一次結帳`
+          : `最佳方案：分 ${result.orders.length} 筆結帳`,
       off: result.discount,
       points: result.points,
     },
@@ -460,7 +477,7 @@ function Comparison({ view, coupons }: { view: PlanView; coupons: Coupon[] }) {
         {rows.map((r) => (
           <tr key={r.id} className={`border-t border-line ${r.id === 'best' ? 'bg-good-soft font-semibold' : ''}`} data-plan={r.id}>
             <td className="p-2 break-words">{r.name}</td>
-            <td className="p-2 text-right">{r.off > 0 ? <Money yen={r.off} sign="−" /> : '—'}</td>
+            <td className="p-2 text-right">{r.off === 0 ? '—' : <Money yen={Math.abs(r.off)} sign={r.off > 0 ? '−' : '+'} />}</td>
             <td className="p-2 text-right" data-testid="paid">
               <Money yen={result.subtotal - r.off} />
             </td>
@@ -502,11 +519,13 @@ interface OrderCardProps {
 }
 
 function OrderCard({ order: o, no, coupon, titleOf, priceOf, usePoints }: OrderCardProps) {
+  const setPrice = new Map(o.bundled.map((b) => [b.id, b.price]));
   return (
     <li className="overflow-hidden rounded-lg border border-line" data-testid="order" data-coupon={o.couponKey ?? ''}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 border-b border-line bg-raised px-3 py-1.5">
         <span className="min-w-0 break-words">
           <span className="mr-2 font-bold">第 {no} 筆</span>
+          {o.bundled.length > 0 && `合購 ${o.bundled.length} 件，`}
           {o.couponKey === null ? '不用券' : `用「${couponLabel(coupon)}」`}
         </span>
         <span className="shrink-0">
@@ -529,7 +548,14 @@ function OrderCard({ order: o, no, coupon, titleOf, priceOf, usePoints }: OrderC
             </span>
             <span className="shrink-0 text-ink-soft">
               {o.couponKey !== null && !o.discountedIds.includes(id) && <span className="mr-2 text-ink-muted">這張券不適用，一起結帳</span>}
-              <Money yen={priceOf(id)} />
+              {setPrice.has(id) ? (
+                <>
+                  <span className="mr-2 text-ink-muted">合購價</span>
+                  <Money yen={setPrice.get(id)!} />
+                </>
+              ) : (
+                <Money yen={priceOf(id)} />
+              )}
             </span>
           </li>
         ))}
@@ -558,7 +584,8 @@ function Warnings({
 }) {
   const { request, result } = view;
   const ended = request.works.filter((s) => saleEnded(s, request.nowMs));
-  // 每個合購活動一則（v0.42）；折扣不算進試算
+  // 每個合購活動一則（v0.42）
+  const byBundle = new Set(result.orders.flatMap((o) => o.bundled.map((b) => b.id)));
   const bundles = campaigns
     ? groupByBulkbuy(request.works.map((s) => ({ snapshot: s, bulkbuy: bulkbuyOf(s, viewOf(s.id).paused, campaigns, nowMs) })))
     : [];
@@ -567,7 +594,12 @@ function Warnings({
   // §10.2 p：單價超過上限的非同人作品照樣算折扣，還沒有和 DLsite 比對過
   const overCap = result.orders.flatMap((o) => {
     const c = coupons.find((x) => x.key === o.couponKey);
-    return c ? request.works.filter((s) => o.discountedIds.includes(s.id) && isOverCapNonDoujin(c, s)) : [];
+    const setPrice = new Map(o.bundled.map((b) => [b.id, b.price]));
+    return c
+      ? request.works.filter(
+          (s) => o.discountedIds.includes(s.id) && isOverCapNonDoujin(c, { id: s.id, price: setPrice.get(s.id) ?? s.price }),
+        )
+      : [];
   });
   return (
     <>
@@ -586,12 +618,17 @@ function Warnings({
       )}
       {result.notConsidered.length > 0 && (
         <Notice testId="warn-truncated">
-          定額的一次性券較多，只考慮其中 {MAX_LIMITED} 次，可能不是最便宜的買法；沒有全部考慮的券在下面的清單裡有標示。
+          次數有限的券較多，只考慮其中 {MAX_LIMITED} 次，可能不是最便宜的買法；沒有全部考慮的券在下面的清單裡有標示。
         </Notice>
       )}
       {bundles.map((g) => (
         <Notice key={g.key} tone="info" testId="warn-bundle">
-          {plannerNotice(g, g.works.length, titles(g.works.map((w) => w.snapshot)))}
+          {plannerNotice(
+            g,
+            g.works.length,
+            titles(g.works.map((w) => w.snapshot)),
+            g.works.filter((w) => byBundle.has(w.snapshot.id)).length,
+          )}
         </Notice>
       ))}
     </>
@@ -665,7 +702,7 @@ function Coupons({ coupons, sync, plan, hasWorks, reservedKeys, onReserve }: Cou
     const dropped = result.notConsidered.includes(c.key);
     if (used.length > 0)
       return { text: `用在第 ${used.join('、')} 筆${dropped ? '（券較多，沒有考慮全部次數）' : ''}`, tone: 'font-bold text-good' };
-    if (dropped) return { text: '一次性券較多，沒有考慮（或沒有考慮全部次數）', tone: 'text-warn' };
+    if (dropped) return { text: '次數有限的券較多，沒有考慮（或沒有考慮全部次數）', tone: 'text-warn' };
     const useless = result.useless.find((u) => u.key === c.key);
     if (useless) return { text: USELESS_TEXT[useless.why], tone: 'text-ink-muted' };
     return { text: '這次不用比較划算，或省一樣多', tone: 'text-ink-muted' };

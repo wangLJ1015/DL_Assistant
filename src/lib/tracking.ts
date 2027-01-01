@@ -1,14 +1,25 @@
 // 追蹤清單的加入／移除與查價（background 專用）。
 // 查價本身排進 §4.1 的佇列（queue.ts），請求、寫入與通知規則（§6.1）在 price-check.ts。
-import { nowIso } from './dates';
+import { expireBulkbuyWaitsInQueue } from './bulkbuy-sync';
+import { isoToMs, nowIso } from './dates';
 import { isWorkId } from './ids';
 import { adoptLookup, readLookupCache } from './lookup';
 import { MAX_TRACKED_ITEMS, WORK_RULES, type Settings, type TrackedItem } from './models';
 import type { SettingsPartial, WriteReply } from './messages';
-import { enqueueDlwatcher, kick, rescheduleCheck, requestChecks } from './queue';
+import { enqueueDlwatcher, isProductBackingOff, kick, rescheduleCheck, requestChecks, startRun } from './queue';
 import { claimRecheckInQueue, releaseRecheck, type CooldownClaim } from './recheck-cooldown';
 import { ruleStateKey, targetStateFor } from './rules';
-import { readItems, readRuleState, readSettings, readSnapshots, readUntracked, writeQueue, writeStore } from './storage';
+import {
+  readItems,
+  readLastRunAt,
+  readRuleState,
+  readSettings,
+  readSnapshots,
+  readUntracked,
+  RECHECK_COOLDOWN_MS,
+  writeQueue,
+  writeStore,
+} from './storage';
 
 export type TrackSource = TrackedItem['source'];
 
@@ -174,6 +185,30 @@ export async function recheck(ids: readonly string[]): Promise<WriteReply> {
   if (!r.ok && (r.reason === 'queued' || r.reason === 'backoff')) await releaseRecheck(due);
   if (!r.ok) return r;
   return r.invalid > 0 ? { ok: false, reason: 'invalidData' } : { ok: true };
+}
+
+/**
+ * `recheckAll`（儀表板的「重新抓取」，v0.44）：馬上跑一輪查價，讀不到或還沒開始的合購活動也重讀。
+ * 和定時查價共用 `lastRunAt`：10 分鐘內跑過就不再跑。退避中送不出請求，只排進佇列、不算用掉（v0.45）。
+ * 只等價格查完；合購活動在商品 API 的佇列清空後才讀，回覆時可能還沒讀完。
+ */
+export async function recheckAll(): Promise<WriteReply> {
+  if (await isProductBackingOff()) {
+    await requestChecks([...(await readItems()).values()].filter((i) => !i.paused).map((i) => i.id));
+    return { ok: false, reason: 'backoff' };
+  }
+  const claimed = await writeQueue(async () => {
+    const last = await readLastRunAt();
+    if (last && Math.abs(Date.now() - isoToMs(last)) < RECHECK_COOLDOWN_MS) return false;
+    await writeStore({ lastRunAt: nowIso() });
+    await expireBulkbuyWaitsInQueue();
+    return true;
+  });
+  if (!claimed) return { ok: false, reason: 'cooldown' };
+  const outcomes = [...(await startRun({ awaitProduct: true }))!.values()];
+  const failed = outcomes.find((o) => o.status === 'failed');
+  if (failed?.status === 'failed') return { ok: false, reason: failed.reason };
+  return outcomes.some((o) => o.status === 'invalid') ? { ok: false, reason: 'invalidData' } : { ok: true };
 }
 
 export async function updateSettings(partial: SettingsPartial): Promise<WriteReply> {

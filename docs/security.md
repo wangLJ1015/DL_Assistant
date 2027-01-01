@@ -14,6 +14,7 @@ DLsite 頁面是已登入的狀態，DLWatcher 是第三方網站，優惠券說
 - 含 HTML 的欄位（`condition_info`）只在 content script 用 `new DOMParser().parseFromString(html, 'text/html')` 解析（`DOMParser` 產生的是惰性文件，不執行腳本、不載入圖片），先移除 `script, style, template, noscript, iframe, object` 元素，再取 `doc.body.textContent`，空白正規化、截斷到 2,000 字後存成 `conditionText`。**原始 HTML 不儲存、不傳給 background。** Service worker 沒有 `DOMParser`，這一步不能搬到 background。
 - `lib/text.ts` 的 `htmlToText()` 是唯一使用 `DOMParser` 的地方，回傳型別是 `string`。解析出的節點不能 `append`、`importNode`、`adoptNode` 到任何文件（節點一進入活的文件，`<img onerror>` 就會執行），只能讀 `textContent`。`textContent` 會把相鄰段落的文字黏在一起，所以解析前先在 `<br>`、`</p>` 等標籤前補一個空白。以上由 ESLint 強制（v0.21）：`DOMParser` 只能出現在 `lib/text.ts`，`lib/text.ts` 裡不能插入節點、不能讀寫 `innerHTML`。v0.23（M7 審查）：`DOMParser` 改由 `no-restricted-globals` 擋（原本 `const P = DOMParser; new P()` 可以繞過），所有檔案（包含 `lib/text.ts`）另外禁止 `parseHTML`、`parseHTMLUnsafe`、`setHTML`、`setHTMLUnsafe`、`createContextualFragment`、`createHTMLDocument`，用解構或 `['…']` 取用也算。
 - v1 不保留說明裡的 `<a href>` 連結，只顯示文字。
+- 合購活動的名稱（`bulkbuy_title`，v0.44）是外部文字，存之前先用 `cleanText()` 清理：控制字元換成空白，刪掉零寬字元與改變文字方向的字元（否則能把旁邊的「合購優惠」、件數顛倒過來），最多 100 字。只當文字顯示，不當 key、不放進網址。
 - Chart.js 只用內建的 canvas tooltip；要自訂 tooltip 就用 React 元件渲染，不用 `innerHTML`。
 - ESLint 加上 `eslint-plugin-no-unsanitized` 與 `react/no-danger`，CI 失敗就不能合併。
 
@@ -51,7 +52,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
 | 方向 | 判斷方式 | 只能送的訊息 |
 |---|---|---|
 | content script → background | `sender.id === chrome.runtime.id`、`sender.origin === 'https://www.dlsite.com'`、`sender.frameId === 0`、`sender.tab !== undefined`；`sender.documentLifecycle` 有值時必須是 `'active'` | `cartClicked {id}`、`cartSnapshot {ids}`、`track {id}`、`badgeInfo {id}`（只回本機資料，不發請求；同一個 `documentId` 只回一次）、`lookup {id}`（只在點擊後送）、`openPage {page: 'dashboard' 或 'lookup', id?}`、`shouldSyncCoupons`、`couponSyncResult {token, result}` |
-| 擴充功能頁面 → background | `sender.id === chrome.runtime.id`、`sender.origin === EXT_ORIGIN`、`sender.url` 以 `chrome.runtime.getURL('')` 開頭；`EXT_ORIGIN = \`chrome-extension://${chrome.runtime.id}\`` | `track {id, from: 'manual' 或 'lookup'}`（content script 送的 `track` 一律記成 `source: 'page'`，來源由 background 依 sender 決定）、`untrack {id}`、`setPaused {id, paused}`、`setTarget {id, price?}`、`lookup {id, fresh?}`（`fresh` 只能是 `true`，v0.27，§3.5）、`recheck {ids}`（1～100 件）、`syncCouponsNow`、`clearCoupons`、`setCouponReserved {key, reserved}`、`setSettings {partial}`、`resumeDlwatcher` |
+| 擴充功能頁面 → background | `sender.id === chrome.runtime.id`、`sender.origin === EXT_ORIGIN`、`sender.url` 以 `chrome.runtime.getURL('')` 開頭；`EXT_ORIGIN = \`chrome-extension://${chrome.runtime.id}\`` | `track {id, from: 'manual' 或 'lookup'}`（content script 送的 `track` 一律記成 `source: 'page'`，來源由 background 依 sender 決定）、`untrack {id}`、`setPaused {id, paused}`、`setTarget {id, price?}`、`lookup {id, fresh?}`（`fresh` 只能是 `true`，v0.27，§3.5）、`recheck {ids}`（1～100 件）、`recheckAll`（v0.44，沒有參數）、`syncCouponsNow`、`clearCoupons`、`setCouponReserved {key, reserved}`、`setSettings {partial}`、`resumeDlwatcher` |
 | background → content script | content script 的 `onMessage` 只接受 `sender.id === chrome.runtime.id` 而且**沒有** `sender.tab` 的訊息（檢查寫在 `src/content/sync-now.ts`） | `syncNow` |
 
 - `syncNow` 的檢查分不出 background 和擴充功能頁面：Chrome 159 實測，擴充功能頁面用 `tabs.sendMessage` 送給 content script 的訊息同樣沒有 `sender.tab`。一般網頁與 content script 都呼叫不到 `tabs.sendMessage`；而且 `syncNow` 只會讓 content script 再問一次，能不能略過 6 小時只看 background 自己記下的 `pendingManual`（§5.4）。所以不影響安全（v0.21）。
@@ -60,6 +61,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
   - `setSettings {partial}` 只接受使用者可編輯的欄位：`checkIntervalHours`（1～24 的整數）、`dlwatcherEnabled`、`usePointPaymentMethod`、`treatUnknownDiscountedAsUsable`、`hideTitlesInNotifications`、`showBadge`、`theme`（`system`、`light`、`dark` 三選一，v0.35）、`rules`（5 個布林，也是 strict；v0.32 起只送要改的那幾條，background 合併進現有的設定）。`dlwatcherAutoPausedAt` 只由 background 與 `resumeDlwatcher` 改，`reservedCouponKeys` 只由 `setCouponReserved` 改。改 `checkIntervalHours` 時重建 alarm。
   - `setTarget {id, price?}`：`id` 必須在追蹤清單裡，`price` 用 `intIn(0, 1_000_000)`。
   - `setCouponReserved {key, reserved}`：`key` 必須是目前 `coupons` 裡的 key，長度 ≤ 300。
+  - `recheckAll`：重新查價全部沒有暫停的作品，照樣套用請求間隔與退避。10 分鐘內跑過一輪（含定時查價）時回 `'cooldown'`；退避中回 `'backoff'`，只排進佇列，不算用掉這 10 分鐘（v0.45）；其他原因同 `recheck`。
   - `recheck {ids}`：`ids` 都必須在追蹤清單裡，否則回 `{ ok: false, reason: 'notTracked' }`；有暫停中的作品回 `'paused'`。全部都在 10 分鐘冷卻內時回 `'cooldown'`；這次排不到（商品 API 在退避、這次喚醒的時間用完）時回 `'backoff'` 或 `'queued'`，作品留在佇列稍後自動查價，冷卻還回去（沒有送出請求就不算用掉）。
 - **回覆的形狀**（`badgeInfo`、`lookup` 的回覆在 `lib/messages.ts` 寫成 zod schema，和請求一樣用快照測試鎖住，單元測試也用它們檢查實際的回覆；`couponSyncResult.result` 是請求的一部分。`ShouldSyncReply` 也一樣，v0.21）：
   ```ts

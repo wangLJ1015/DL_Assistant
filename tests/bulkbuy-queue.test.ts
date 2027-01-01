@@ -15,7 +15,7 @@ vi.mock('../src/lib/api/endpoints', () => ({ apiGet: (...args: unknown[]) => api
 const queue = await import('../src/lib/queue');
 const { __setTimingForTest, ALARM_DRAIN, startRun, whenIdle } = queue;
 const { lookupWork } = await import('../src/lib/lookup');
-const { setPaused, trackItem } = await import('../src/lib/tracking');
+const { recheckAll, setPaused, trackItem } = await import('../src/lib/tracking');
 const storage = await import('../src/lib/storage');
 const { readBackoff, readBulkbuyCampaigns, readQueues, readSnapshots, STORAGE_KEYS, writeStore } = storage;
 
@@ -23,6 +23,14 @@ const HOUR = 3_600_000;
 const NOW = Date.parse('2026-12-31T12:00:00.000Z');
 const END = Date.parse('2027-01-07T05:00:00.000Z');
 const KEY = 'set20261225winter';
+/** fixture 的內容。 */
+const OFFER = {
+  minItems: 4,
+  discountRate: 70,
+  startsAt: '2026-12-25T05:00:00.000Z',
+  endsAt: '2027-01-07T05:00:00.000Z',
+  title: '4本以上70%OFFセット割【2026年12月】',
+};
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `RJ${String(i + 1).padStart(8, '0')}`);
 const item = (id: string, over: Partial<TrackedItem> = {}): TrackedItem => ({
   id,
@@ -90,7 +98,7 @@ describe('reading a campaign', () => {
     expect(apiGet.mock.calls.map(([k]) => k as string).indexOf('productDetail')).toBeGreaterThan(0);
     expect(await campaign()).toEqual({
       key: KEY,
-      offer: { minItems: 4, discountRate: 70, startsAt: '2026-12-25T05:00:00.000Z', endsAt: '2027-01-07T05:00:00.000Z' },
+      offer: OFFER,
       checkedAt: new Date(NOW).toISOString(),
       failures: 0,
     });
@@ -328,6 +336,86 @@ describe('failures only affect the campaign, never the price checks', () => {
   });
 });
 
+describe('campaigns that have not started, and "重新抓取" (v0.44)', () => {
+  const START = Date.parse('2027-01-22T05:00:00.000Z');
+  const upcoming = (id: string) =>
+    detailFor(id, {
+      is_bulkbuy: false,
+      bulkbuy_per_items: 0,
+      bulkbuy_title: null,
+      bulkbuy_start: '2027-01-22 14:00:00',
+      bulkbuy_end: '2027-02-04 14:00:00',
+      bulkbuy_discount_rate: 60,
+    });
+  it('read once, then again when it starts', async () => {
+    await track(ids(2));
+    detail = upcoming;
+    await round();
+    expect(await campaign()).toEqual({
+      key: KEY,
+      inactive: {
+        until: new Date(START).toISOString(),
+        upcoming: { startsAt: new Date(START).toISOString(), endsAt: '2027-02-04T05:00:00.000Z', discountRate: 60 },
+      },
+      checkedAt: new Date(NOW).toISOString(),
+      failures: 0,
+    });
+    await round(START - 1 - Date.now());
+    expect(read()).toHaveLength(1);
+    // 剛開始、DLsite 還沒切換：1 小時後再讀
+    await round(1);
+    await round(HOUR - 1);
+    expect(read()).toHaveLength(2);
+    detail = (id) => detailFor(id, { bulkbuy_end: '2027-02-04 14:00:00' });
+    await round(1);
+    expect(read()).toHaveLength(3);
+    expect(await campaign()).toMatchObject({ offer: { minItems: 4 } });
+    expect(await campaign()).not.toHaveProperty('inactive');
+  });
+  it('recheckAll checks every price and reads failed and upcoming campaigns again, at most every 10 minutes', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    keyOf = (id) => `set-${id}`;
+    detail = (id) => (id === 'RJ00000001' ? ok([]) : id === 'RJ00000002' ? upcoming(id) : detailFor(id));
+    await track(ids(3));
+    await round();
+    expect(await recheckAll()).toEqual({ ok: false, reason: 'cooldown' });
+    vi.setSystemTime(NOW + 10 * 60_000);
+    detail = (id) => detailFor(id);
+    expect(await recheckAll()).toEqual({ ok: true });
+    await whenIdle();
+    expect(sent('productInfo')).toHaveLength(2);
+    expect(read()).toEqual([...ids(3), 'RJ00000001', 'RJ00000002']);
+    expect(await campaign('set-RJ00000001')).toMatchObject({ failures: 0, offer: { discountRate: 70 } });
+  });
+  it('recheckAll still waits after a 429, and two clicks at once run once', async () => {
+    detail = () => ({ ok: false, kind: 'http', status: 429 });
+    await track(ids(1));
+    await round();
+    vi.setSystemTime(NOW + 10 * 60_000);
+    expect((await Promise.all([recheckAll(), recheckAll()])).map((r) => r.ok)).toEqual([true, false]);
+    await whenIdle();
+    expect(read()).toHaveLength(1);
+    expect(sent('productInfo')).toHaveLength(2);
+  });
+  it('recheckAll during a pause sends nothing and does not use up the 10 minutes (v0.45)', async () => {
+    await track(ids(2));
+    const pausedUntil = new Date(NOW + 6 * HOUR).toISOString();
+    await writeStore({ backoff: { productInfo: { failures: 0, pausedUntil }, dlwatcher: { failures: 0 } } });
+    for (let i = 0; i < 2; i++) expect(await recheckAll()).toEqual({ ok: false, reason: 'backoff' });
+    await whenIdle();
+    expect(sent('productInfo')).toEqual([]);
+    vi.setSystemTime(NOW + 6 * HOUR);
+    expect(await recheckAll()).toEqual({ ok: true });
+    await whenIdle();
+    expect(sent('productInfo')).toHaveLength(1);
+  });
+  it('recheckAll says so when the product API cannot be reached', async () => {
+    await track(ids(1));
+    product = () => ({ ok: false, kind: 'http', status: 503 });
+    expect(await recheckAll()).toEqual({ ok: false, reason: 'http503' });
+  });
+});
+
 describe('which works trigger a read', () => {
   it('paused works do not; resuming does', async () => {
     await writeStore({ items: new Map([['RJ00000001', item('RJ00000001', { paused: true })]]) });
@@ -419,6 +507,29 @@ describe('storage', () => {
     await round(6 * HOUR);
     expect(read()).toHaveLength(2);
     expect((await readQueues()).productInfo.ids).toEqual([]);
+  });
+  it('a campaign saved by v0.43 is shown as it is, and gets its name with one more request (v0.44)', async () => {
+    const { title: _title, ...offer } = OFFER;
+    const saved = { key: KEY, offer, checkedAt: new Date(NOW - HOUR).toISOString(), failures: 0 };
+    await fakeBrowser.storage.local.set({ [STORAGE_KEYS.bulkbuyCampaigns]: [saved] });
+    expect(await campaign()).toEqual(saved);
+    await track(ids(3));
+    detail = () => ({ ok: false, kind: 'http', status: 503 });
+    await round();
+    expect(await campaign()).toMatchObject({ offer, failures: 1 });
+    detail = (id) => detailFor(id);
+    await round(6 * HOUR);
+    expect((await campaign())?.offer).toEqual(OFFER);
+    await round(6 * HOUR);
+    expect(read()).toHaveLength(2);
+  });
+  it('a campaign without a usable name is not read again', async () => {
+    detail = (id) => detailFor(id, { bulkbuy_title: null });
+    await track(ids(3));
+    await round();
+    await round(6 * HOUR);
+    expect(read()).toHaveLength(1);
+    expect((await campaign())?.offer).toEqual({ ...OFFER, title: null });
   });
   it('drops broken entries one by one and keeps the last 50', async () => {
     const good = (i: number) => ({ key: `k${i}`, checkedAt: new Date(NOW).toISOString(), failures: 0 });

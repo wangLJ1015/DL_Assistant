@@ -22,6 +22,19 @@ export function truncateChars(s: string, n: number): string {
   return arr.length <= n ? s : arr.slice(0, n).join('');
 }
 
+/**
+ * §6.2：外部文字放進通知、當成標籤之前的清理。控制字元與換行換成空白，刪掉格式字元（改變文字方向的、零寬的），
+ * 合併連續空白，再依字元截斷。
+ */
+export function cleanText(s: string, maxChars: number): string {
+  const cleaned = s
+    .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
+    .replace(/\p{Cf}/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return truncateChars(cleaned, maxChars);
+}
+
 /** zod 錯誤只留 path 與 code（§3.3：不把原始值帶進錯誤）。 */
 export function summarizeIssues(error: z.ZodError): { path: string; code: string }[] {
   return error.issues.map((i) => ({ path: i.path.map(String).join('.'), code: i.code }));

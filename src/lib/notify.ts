@@ -6,6 +6,7 @@ import { buildWorkUrl } from './ids';
 import type { Coupon, ExchangeRate, NoticeKind, PriceSnapshot, RecentNotification, WorkRule } from './models';
 import { formatTwd, formatYen, moneyText, toTwd } from './money';
 import { extPageUrl, openTab } from './nav';
+import { cleanText } from './schema';
 import { readItems, readRecentNotifications } from './storage';
 
 export const NOTICE_LABELS: Record<NoticeKind, string> = {
@@ -36,12 +37,7 @@ const LISTED_WORKS = 3;
  * 合併連續空白，再以字元（不是 UTF-16 單位）截斷到 60 個字。
  */
 export function sanitizeForNotification(s: string): string {
-  const cleaned = s
-    .replace(/[\p{Cc}\u2028\u2029]/gu, ' ')
-    .replace(/\p{Cf}/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return Array.from(cleaned).slice(0, TITLE_MAX_CHARS).join('');
+  return cleanText(s, TITLE_MAX_CHARS);
 }
 
 export interface NoticeWork {

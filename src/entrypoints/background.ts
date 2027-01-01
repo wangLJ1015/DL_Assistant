@@ -11,7 +11,7 @@ import { ensureSchedule, handleAlarm } from '../lib/queue';
 import { handleNotificationClick } from '../lib/notify';
 import { takeRate } from '../lib/rate-limit';
 import { lockStorageToTrustedContexts } from '../lib/storage';
-import { recheck, resumeDlwatcher, setPaused, setTarget, trackItem, untrackItem, updateSettings } from '../lib/tracking';
+import { recheck, recheckAll, resumeDlwatcher, setPaused, setTarget, trackItem, untrackItem, updateSettings } from '../lib/tracking';
 
 type Reply = WriteReply | Record<string, unknown>;
 
@@ -32,6 +32,8 @@ async function handleExt(msg: ExtMessage): Promise<Reply> {
     case 'recheck':
       // §3.2.4：放進 productInfo 佇列（照樣套用間隔與退避），同一件作品 10 分鐘內只重新查價一次。
       return recheck(msg.ids);
+    case 'recheckAll':
+      return recheckAll();
     case 'setSettings':
       return updateSettings(msg.partial);
     case 'resumeDlwatcher':

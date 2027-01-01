@@ -66,6 +66,7 @@ export const extMessageSchema = z.discriminatedUnion('type', [
   // fresh：試算頁的「重新查價」。快取的現價超過 10 分鐘就重查（lib/lookup.ts）
   z.object({ type: z.literal('lookup'), id: workId, fresh: z.literal(true).optional() }).strict(),
   z.object({ type: z.literal('recheck'), ids: z.array(workId).min(1).max(100) }).strict(),
+  z.object({ type: z.literal('recheckAll') }).strict(),
   z.object({ type: z.literal('syncCouponsNow') }).strict(),
   z.object({ type: z.literal('clearCoupons') }).strict(),
   z.object({ type: z.literal('setCouponReserved'), key: z.string().min(1).max(300), reserved: z.boolean() }).strict(),

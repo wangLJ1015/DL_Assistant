@@ -1,6 +1,6 @@
 // §2 F7、§6.2 儀表板：追蹤清單表格＋單一作品的走勢圖＋等待建議＋最近的通知。
 // 擴充功能頁面直接讀 storage（§4.2），寫入一律送訊息給 background。
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
 import { CouponPanel } from '../../components/CouponPanel';
 import { ExportButton } from '../../components/ExportButton';
@@ -12,7 +12,7 @@ import { useBulkbuyClock } from '../../components/useBulkbuy';
 import { WorkFilterBar } from '../../components/WorkFilterBar';
 import { WorkImage } from '../../components/WorkImage';
 import { WorkLink } from '../../components/WorkLink';
-import { bulkbuyLabel, bulkbuyText, groupByBulkbuy, type BulkbuyGroup } from '../../lib/bulkbuy';
+import { bulkbuyLabel, bulkbuyText, groupByBulkbuy } from '../../lib/bulkbuy';
 import type { ExtMessage } from '../../lib/messages';
 import {
   NOT_FOUND_SUGGEST_REMOVE,
@@ -309,6 +309,7 @@ export function App() {
         </h1>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <ThemeSwitch onError={(reason) => setError(describe(reason))} />
+          {data.items.length > 0 && <RefetchButton empty={data.items.every((i) => i.paused)} onError={showError} />}
           <button type="button" className={BUTTON} onClick={() => goToPage(extPageUrl('planner'))}>
             購買試算
           </button>
@@ -361,7 +362,6 @@ export function App() {
             bulkbuy={bulkbuy}
             className="mb-3"
           />
-          <BulkbuyLines groups={bulkbuy} selected={listFilter.bulkbuy} onSelect={(key) => setListFilter((f) => ({ ...f, bulkbuy: key }))} />
           {list.works.length === 0 ? (
             <NoMatch onClear={() => setListFilter((f) => ({ ...f, query: '', lowestOnly: false, bulkbuy: undefined }))} />
           ) : (
@@ -418,6 +418,42 @@ export function App() {
   );
 }
 
+/**
+ * 「重新抓取」（v0.44）：全部追蹤中的作品重新查價，合購活動接著重讀。價格查完之前按鈕不能再按；
+ * 全部都暫停追蹤時（`empty`）沒有東西可以查。
+ */
+function RefetchButton({ empty, onError }: { empty: boolean; onError: (reason: string) => void }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle');
+  useEffect(() => {
+    if (state !== 'done') return;
+    const t = setTimeout(() => setState('idle'), 4000);
+    return () => clearTimeout(t);
+  }, [state]);
+  const refetch = async () => {
+    setState('busy');
+    const r = await send({ type: 'recheckAll' });
+    setState(r.ok ? 'done' : 'idle');
+    if (!r.ok) onError(r.reason);
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className={BUTTON}
+        disabled={empty || state === 'busy'}
+        title={empty ? '作品都暫停追蹤了，沒有要查的' : '重新抓取全部作品的價格與合購活動'}
+        data-testid="refetch"
+        onClick={() => void refetch()}
+      >
+        {state === 'busy' ? '抓取中…' : state === 'done' ? '價格已更新' : '重新抓取'}
+      </button>
+      <span role="status" className="sr-only">
+        {state === 'busy' ? '正在重新抓取' : state === 'done' ? '價格已更新，合購活動接著讀取' : ''}
+      </span>
+    </>
+  );
+}
+
 /** 表格上方的摘要數字（v0.35）。「有優惠」的判斷和 popup 的優惠摘要相同（F9），兩邊的件數才會一致。 */
 function Summary({ data, nowMs }: { data: Data; nowMs: number }) {
   const counts = countPriced(data.items, data.snapshots);
@@ -447,46 +483,6 @@ function Summary({ data, nowMs }: { data: Data; nowMs: number }) {
         </div>
       ))}
     </dl>
-  );
-}
-
-/** 表格上方最多列幾個合購活動；通常只有一個，其他的用「合購」選單篩選。 */
-const BULKBUY_LINES = 5;
-
-/** 清單裡的合購活動，一個一行（v0.42）：每一列只放短標籤，完整內容寫在這裡一次。 */
-function BulkbuyLines({
-  groups,
-  selected,
-  onSelect,
-}: {
-  groups: readonly BulkbuyGroup<unknown>[];
-  selected: string | undefined;
-  onSelect: (key: string | undefined) => void;
-}) {
-  const textId = useId();
-  if (groups.length === 0) return null;
-  return (
-    <ul className="mb-3 space-y-1.5" aria-label="合購活動" data-testid="bulkbuy-lines">
-      {groups.slice(0, BULKBUY_LINES).map((g, i) => (
-        <li key={g.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-accent-soft px-4 py-2 text-sm">
-          <span id={`${textId}-${i}`}>
-            {bulkbuyText(g)}（清單裡有 {g.works.length} 件）
-          </span>
-          {/* 每一行的按鈕同名：用同一行的文字說明是哪一個活動。活動代號是外部字串，id 用序號 */}
-          <button
-            type="button"
-            aria-describedby={`${textId}-${i}`}
-            className="text-xs whitespace-nowrap text-accent underline"
-            onClick={() => onSelect(selected === g.key ? undefined : g.key)}
-          >
-            {selected === g.key ? '顯示全部作品' : '只看這些作品'}
-          </button>
-        </li>
-      ))}
-      {groups.length > BULKBUY_LINES && (
-        <li className="px-4 text-xs text-ink-muted">另外還有 {groups.length - BULKBUY_LINES} 個合購活動，用上面的「合購」選單篩選。</li>
-      )}
-    </ul>
   );
 }
 
