@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   afterBulkbuyRead,
   bulkbuyLabel,
+  bulkbuyName,
   bulkbuyOf,
   bulkbuyText,
   BULKBUY_READS_PER_ROUND,
@@ -21,7 +22,15 @@ const NOW = Date.parse('2026-12-31T12:00:00.000Z');
 const at = (ms: number) => new Date(NOW + ms).toISOString();
 const KEY = 'set20261225winter';
 /** 2026-12-25 14:00 〜 2027-01-07 14:00（日本時間，結束不含）。 */
-const OFFER: BulkbuyOffer = { minItems: 4, discountRate: 70, startsAt: '2026-12-25T05:00:00.000Z', endsAt: '2027-01-07T05:00:00.000Z' };
+const OFFER: BulkbuyOffer = {
+  minItems: 4,
+  discountRate: 70,
+  startsAt: '2026-12-25T05:00:00.000Z',
+  endsAt: '2027-01-07T05:00:00.000Z',
+  title: '4本以上70%OFFセット割【2026年12月】',
+};
+/** v0.43 以前存的：沒有名稱這個欄位。 */
+const { title: _title, ...OLD_OFFER } = OFFER;
 const START = Date.parse(OFFER.startsAt);
 const END = Date.parse(OFFER.endsAt);
 
@@ -71,6 +80,26 @@ describe('bulkbuyOf', () => {
     expect(bulkbuyOf(snap(1), false, known, END)).toBeUndefined();
     expect(bulkbuyOf(snap(1), false, mapOf(campaign({ failures: 2, nextTryAt: at(DAY) })), END)).toBeUndefined();
   });
+  it('one that has not started says when it starts, and nothing after that until it is read (v0.44)', () => {
+    const startsAt = '2027-01-22T05:00:00.000Z';
+    const c = afterBulkbuyRead(undefined, KEY, { kind: 'inactive', startsAt, endsAt: '2027-02-04T05:00:00.000Z', discountRate: 60 }, NOW);
+    const failed = afterBulkbuyRead(c, KEY, { kind: 'failed' }, NOW + DAY);
+    for (const x of [c, failed]) {
+      const m = new Map([[KEY, x]]);
+      const b = bulkbuyOf(snap(1), false, m, NOW + DAY)!;
+      expect(bulkbuyText(b)).toBe('合購還沒開始：60% OFF，1/22 13:00 開始，2/4 12:59 截止');
+      expect(bulkbuyLabel(b)).toBe('1/22 起合購 60%');
+      expect(bulkbuyName(b)).toBe('還沒開始的合購 60%');
+      expect(plannerNotice(b, 2, 'A、B', 0)).toContain('試算沒有算進去：A、B');
+      expect(nextBulkbuyChange(m, NOW)).toBe(Date.parse(startsAt));
+      expect(bulkbuyOf(snap(1), false, m, Date.parse(startsAt))).toBeUndefined();
+    }
+    // 只知道開始時間；或 DLsite 說沒有在進行、又不是還沒開始
+    const bare = afterBulkbuyRead(undefined, KEY, { kind: 'inactive', startsAt }, NOW);
+    expect(bulkbuyLabel(bulkbuyOf(snap(1), false, new Map([[KEY, bare]]), NOW)!)).toBe('1/22 起合購');
+    const off = afterBulkbuyRead(undefined, KEY, { kind: 'inactive', startsAt: null }, NOW);
+    expect(bulkbuyOf(snap(1), false, new Map([[KEY, off]]), NOW)).toBeUndefined();
+  });
   it('unknown content: only says there is a campaign', () => {
     const { offer: _, ...failed } = campaign({ failures: 1, nextTryAt: at(HOUR) });
     for (const c of [new Map<string, BulkbuyCampaign>(), mapOf(failed)]) {
@@ -103,13 +132,21 @@ describe('texts', () => {
       '合購：4 部以上 70% OFF，1/7 23:59 截止',
     );
   });
-  it('planner notice: how many are in the plan and how many are missing', () => {
-    expect(plannerNotice(b, 3, 'A、B、C')).toBe(
-      '合購：4 部以上 70% OFF，1/7 12:59 截止。試算的作品裡有 3 件，再加 1 件就達到件數：A、B、C。這個折扣沒有算進試算金額，要一起結帳才適用；單件折扣較高的作品，合購不一定比較便宜。',
+  it('the filter shows the name from DLsite, or the offer when there is none (v0.44)', () => {
+    expect(bulkbuyName(b)).toBe('4本以上70%OFFセット割【2026年12月】');
+    for (const offer of [{ ...OFFER, title: null }, OLD_OFFER])
+      expect(bulkbuyName({ key: KEY, offer })).toBe('4 部以上 70% OFF，1/7 12:59 截止');
+    expect(bulkbuyName({ key: KEY, offer: undefined })).toBe('有合購活動');
+  });
+  it('planner notice: how many are in the plan, how many are missing, and whether the plan uses it', () => {
+    const short = plannerNotice(b, 3, 'A、B、C', 0);
+    expect(short).toBe(
+      '合購：4 部以上 70% OFF，1/7 12:59 截止。試算的作品裡有 3 件，再加 1 件就達到件數：A、B、C。現在還不適用，沒有算進試算金額。',
     );
-    expect(plannerNotice(b, 4, 'A')).toContain('試算的作品裡有 4 件，已經達到件數：A。');
-    expect(plannerNotice(b, 9, 'A')).toContain('已經達到件數');
-    expect(plannerNotice({ key: KEY, offer: undefined }, 2, 'A、B')).toBe('這幾件有合購活動，一起買可能更便宜，試算沒有算進去：A、B');
+    const used = plannerNotice(b, 4, 'A', 4);
+    expect(used).toContain('有 4 件，已經達到件數：A。最佳方案用合購買 4 件。');
+    expect(plannerNotice(b, 5, 'A', 0)).toContain('分開買比較便宜，最佳方案沒有用合購');
+    expect(plannerNotice({ key: KEY, offer: undefined }, 2, 'A、B', 0)).toBe('這幾件有合購活動，一起買可能更便宜，試算沒有算進去：A、B');
   });
 });
 
@@ -151,6 +188,15 @@ describe('nextBulkbuyRead', () => {
     expect(next(mapOf(campaign()))).toBeUndefined();
     expect(next(mapOf(campaign()), END - 1)).toBeUndefined();
     expect(next(mapOf(campaign({ offer: { ...OFFER, startsAt: at(DAY) } })))).toBeUndefined(); // 還沒開始
+  });
+  it('one saved before v0.44 is read once more for its name, but not when DLsite has none (v0.44)', () => {
+    const old = campaign({ offer: OLD_OFFER });
+    expect(next(mapOf(old))).toEqual({ key: KEY, id: workId(1) });
+    const failed = afterBulkbuyRead(old, KEY, { kind: 'failed' }, NOW);
+    expect(failed.offer).toEqual(OLD_OFFER); // 補讀失敗不能弄丟原本的數字
+    expect(next(mapOf(failed), NOW + 22 * HOUR)).toBeUndefined();
+    expect(next(mapOf(failed), NOW + 23 * HOUR)).toEqual({ key: KEY, id: workId(2) });
+    expect(next(mapOf(afterBulkbuyRead(old, KEY, { kind: 'ok', offer: { ...OFFER, title: null } }, NOW)))).toBeUndefined();
   });
   it('only looks at tracked, unpaused, available works', () => {
     const read = (i: TrackedItem[], s: PriceSnapshot[]) => nextBulkbuyRead(items(...i), snaps(...s), new Map(), RUN, NOW);

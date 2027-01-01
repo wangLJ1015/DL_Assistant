@@ -1,7 +1,7 @@
 // §3.1、§4.1 合購活動的讀取、寫入與刪除（background 專用，v0.42）。什麼時候讀由 queue.ts 決定，判斷在 bulkbuy.ts。
 import { apiGet } from './api/endpoints';
 import { parseBulkbuyResponse } from './api/product-detail';
-import { afterBulkbuyRead, makeRoom, nextBulkbuyRead, pruneCampaigns, type BulkbuyRead } from './bulkbuy';
+import { afterBulkbuyRead, makeRoom, nextBulkbuyRead, pruneCampaigns, readAgainNow, type BulkbuyRead } from './bulkbuy';
 import { isRetryStatus } from './price-check';
 import { readBulkbuyCampaigns, readItems, readLastRunAt, readSnapshots, writeQueue, writeStore } from './storage';
 
@@ -29,7 +29,10 @@ async function requestBulkbuy({ key, id }: BulkbuyTarget): Promise<BulkbuyRead> 
   const res = await apiGet('productDetail', { id });
   if (!res.ok) return { kind: res.kind === 'network' || (res.kind === 'http' && isRetryStatus(res.status)) ? 'busy' : 'failed' };
   const r = parseBulkbuyResponse(res.text, id, key, Date.now());
-  if (r.ok) return { kind: 'ok', offer: r.offer };
+  if (r.ok)
+    return r.offer
+      ? { kind: 'ok', offer: r.offer }
+      : { kind: 'inactive', startsAt: r.startsAt, endsAt: r.endsAt, discountRate: r.discountRate };
   // 只記原因與欄位名稱，不記內容（§3.3）
   console.warn('[DL_Assistant] 合購活動的內容讀不到', r.reason, r.fields ?? []);
   return { kind: 'failed' };
@@ -47,6 +50,12 @@ export async function readBulkbuy(target: BulkbuyTarget): Promise<void> {
     campaigns.set(target.key, next);
     await writeStore({ bulkbuyCampaigns: campaigns });
   });
+}
+
+/** 「重新抓取」：讀不到、還沒開始的活動不等間隔，下一次就讀（§3.1）。在 writeQueue 裡呼叫。 */
+export async function expireBulkbuyWaitsInQueue(): Promise<void> {
+  const campaigns = await readBulkbuyCampaigns();
+  if (campaigns.size > 0) await writeStore({ bulkbuyCampaigns: readAgainNow(campaigns, Date.now()) });
 }
 
 /** 刪掉已經結束、也沒有作品帶著代號的活動（§4.2）。background 啟動與每一輪定時查價時呼叫。 */

@@ -210,7 +210,13 @@ async function main() {
     const QUERY = '[data-testid="filter-query"]';
     const ORDER = '[data-testid="sort-order"]';
     const LOWEST = '[data-testid="filter-lowest"]';
+    const TOGGLE = '[data-testid="filter-toggle"]';
+    const PANEL = '[data-testid="filter-panel"]';
     const clickOn = (sid: string, sel: string) => evaluate(cdp, sid, `document.querySelector(${JSON.stringify(sel)}).click()`);
+    /** 打開漏斗，按「只看現價是史低」，再把漏斗關掉（v0.44）。 */
+    const toggleLowest = async (sid: string) => {
+      for (const sel of [TOGGLE, LOWEST, TOGGLE]) await clickOn(sid, sel);
+    };
     const status = (sid: string) => text(sid, '[data-testid="filter-status"]');
     /** 目前列出的作品：假資料用編號 1～6 表示，R 是走假 API 的那件，U 是沒追蹤的。 */
     const label = (id: string) => (id === REAL ? 'R' : id === UNTRACKED ? 'U' : String(Number(id.slice(-2))));
@@ -432,7 +438,7 @@ async function main() {
       wrongSearch.length === 0 && emptyShown && (await listed(dash)) === 'R123456',
       wrongSearch.join('；'),
     );
-    await clickOn(dash, LOWEST);
+    await toggleLowest(dash);
     const lowestRows = await listed(dash);
     const distances = (await evaluate(
       cdp,
@@ -450,7 +456,95 @@ async function main() {
     await setValue(dash, ORDER, 'price-asc');
     record('搜尋、史低、排序可以一起用', both === '' && (await listed(dash)) === '31', await listed(dash));
     await shoot(dash, 'dashboard-filter');
-    await clickOn(dash, LOWEST);
+    await toggleLowest(dash);
+
+    // ---- 3b. 漏斗（v0.44）----
+    await setValue(dash, ORDER, 'added-desc');
+    await cdp.send('Page.bringToFront', {}, dash);
+    const TAG = '[data-testid="active-filters"]';
+    const menu = (sid: string) =>
+      evaluate(
+        cdp,
+        sid,
+        `(() => { const b = document.querySelector('${TOGGLE}'); const p = document.querySelector('${PANEL}'); return { expanded: b.getAttribute('aria-expanded'), panel: !!p, controls: !!p && b.getAttribute('aria-controls') === p.id, focused: document.activeElement === b, inPanel: !!p?.contains(document.activeElement), button: b.textContent.trim(), tags: [...document.querySelectorAll('${TAG} button')].map((e) => e.querySelector('span').textContent) }; })()`,
+      ) as Promise<{
+        expanded: string;
+        panel: boolean;
+        controls: boolean;
+        focused: boolean;
+        inPanel: boolean;
+        button: string;
+        tags: string[];
+      }>;
+    const closed = await menu(dash);
+    const outside = (await evaluate(
+      cdp,
+      dash,
+      `[!document.querySelector('${LOWEST}'), !!document.querySelector('${QUERY}'), !!document.querySelector('${ORDER}'), !!document.querySelector('${TOGGLE} svg')]`,
+    )) as boolean[];
+    // 鍵盤：從搜尋按 Tab 到漏斗，空白鍵打開，再按 Tab 進到面板裡
+    await evaluate(cdp, dash, `document.querySelector('${QUERY}').focus()`);
+    await key(dash, 'Tab', 9);
+    const reached = await menu(dash);
+    await key(dash, ' ', 32);
+    const opened = await menu(dash);
+    const groups = (await evaluate(cdp, dash, `[...document.querySelectorAll('${PANEL} legend')].map((e) => e.textContent)`)) as string[];
+    await key(dash, 'Tab', 9);
+    const inside = await menu(dash);
+    await key(dash, ' ', 32);
+    const keyRows = await listed(dash);
+    await key(dash, 'Escape', 27);
+    const escapedMenu = await menu(dash);
+    record(
+      '漏斗：搜尋與排序在外面，史低收在裡面；沒有合購的作品時沒有「合購優惠」那一組',
+      !closed.panel && closed.expanded === 'false' && closed.tags.length === 0 && outside.every(Boolean) && groups.join() === '價格',
+      `${JSON.stringify(closed)}；展開後的分組：${groups.join('、')}`,
+    );
+    record(
+      '漏斗可以只用鍵盤：Tab 移到、空白鍵打開、勾選，Esc 關掉後焦點回到按鈕',
+      reached.focused &&
+        opened.expanded === 'true' &&
+        opened.controls &&
+        inside.inPanel &&
+        keyRows === '13' &&
+        !escapedMenu.panel &&
+        escapedMenu.focused,
+      JSON.stringify({ opened, inside, escapedMenu }),
+    );
+    await shoot(dash, 'dashboard-collapsed');
+    await key(dash, 'Tab', 9);
+    await key(dash, 'Tab', 9);
+    await key(dash, ' ', 32);
+    await sleep(50);
+    const tagCleared = await menu(dash);
+    record(
+      '收合時看得出套用了什麼，按標籤就清掉那一項，焦點回到漏斗按鈕',
+      escapedMenu.button === '篩選（已套用 1 項）' &&
+        escapedMenu.tags.join() === '現價是史低' &&
+        tagCleared.tags.length === 0 &&
+        tagCleared.button === '篩選' &&
+        tagCleared.focused &&
+        (await listed(dash)) === 'R123456',
+      `${escapedMenu.button}；${escapedMenu.tags.join('、')} → ${tagCleared.button}`,
+    );
+    await press(dash, TOGGLE);
+    const byMouse = await menu(dash);
+    await press(dash, `${PANEL} legend`);
+    const stays = await menu(dash);
+    await press(dash, 'h1');
+    const byOutside = await menu(dash);
+    await press(dash, TOGGLE);
+    await press(dash, TOGGLE);
+    const byToggle = await menu(dash);
+    await press(dash, TOGGLE);
+    await evaluate(cdp, dash, `document.querySelector('${LOWEST}').focus()`);
+    await key(dash, 'Tab', 9);
+    const byTab = await menu(dash);
+    record(
+      '漏斗：點面板裡不會關，點別的地方、再按一次按鈕、用 Tab 離開都會關',
+      byMouse.panel && stays.panel && ![byOutside, byToggle, byTab].some((m) => m.panel),
+      JSON.stringify([byMouse, stays, byOutside, byToggle, byTab].map((m) => m.panel)),
+    );
 
     // ---- 4. 試算頁的封面圖 ----
     const page = await openTab(`${EXT}/planner.html`);
@@ -573,11 +667,11 @@ async function main() {
       CASES.map(([q, want, similar]) => [q, q === 'RJ05' ? `${want}U` : want, similar] as [string, string, boolean]),
     );
     await setValue(page, QUERY, '');
-    await clickOn(page, LOWEST);
+    await toggleLowest(page);
     const pickLowest = await listed(page);
     await source('cart');
     const cartLowest = await listed(page);
-    await clickOn(page, LOWEST);
+    await toggleLowest(page);
     await setValue(page, ORDER, 'price-desc');
     const cartByPrice = await listed(page);
     record(
@@ -660,12 +754,23 @@ async function main() {
     // ---- 8. 1,000 件（追蹤上限）時還是順 ----
     await setLocal(popup, {
       items: Array.from({ length: 1000 }, (_, i) => ({ ...itemOf(FAKES[i % 6]!, i), title: `${FAKES[i % 6]!.title} ${i}` })),
-      snapshots: Array.from({ length: 1000 }, (_, i) =>
-        snapshotOf({ price: 500 + i, rate: 10, released: '2025-01-01', ...FAKES[i % 6 === 4 ? 0 : i % 6] } as Fake, i),
-      ),
+      snapshots: Array.from({ length: 1000 }, (_, i) => ({
+        ...snapshotOf({ price: 500 + i, rate: 10, released: '2025-01-01', ...FAKES[i % 6 === 4 ? 0 : i % 6] } as Fake, i),
+        bulkbuyKey: 'set-all',
+      })),
+      // 每一件都有合購標示（v0.44）：封面與表格都比平常多畫一個元素
+      bulkbuyCampaigns: [
+        {
+          key: 'set-all',
+          offer: { minItems: 4, discountRate: 70, startsAt: at(-DAY), endsAt: at(7 * DAY), title: '4本以上70%OFFセット割【2026年12月】' },
+          checkedAt: at(-HOUR),
+          failures: 0,
+        },
+      ],
     });
     await source('all');
     await until(page, `document.querySelectorAll('[data-pick]').length >= 1000`, '1000 covers', 20_000);
+    const marked = await count(page, '[data-testid="cover-bulkbuy"]');
     await sleep(500);
     const measure = (sid: string) =>
       evaluate(
@@ -706,8 +811,9 @@ async function main() {
     await sleep(500);
     const dashCost = await measure(dash);
     record(
-      '追蹤 1,000 件（上限）：試算頁搜尋與排序 0.6 秒內、清除 1.2 秒內；儀表板 1.5 秒內、清除 3 秒內',
+      '追蹤 1,000 件（上限）、每件都有合購標示：試算頁搜尋與排序 0.6 秒內、清除 1.2 秒內；儀表板 1.5 秒內、清除 3 秒內',
       cost.card &&
+        marked >= 1000 &&
         cost.hover < 200 &&
         Math.max(cost.search, cost.sort) < 600 &&
         cost.clear < 1200 &&
@@ -725,7 +831,7 @@ async function main() {
     await until(page, `document.querySelectorAll('[data-pick]').length < 20`, 'fewer covers');
     const narrow: string[] = [];
     let narrowOk = true;
-    for (const w of [1280, 768, 375]) {
+    for (const w of [1280, 768, 640, 375]) {
       for (const [name, sid] of [
         ['試算頁', page],
         ['儀表板', dash],
@@ -735,6 +841,14 @@ async function main() {
         await sleep(200);
         const extra = (await evaluate(cdp, sid, 'document.documentElement.scrollWidth - document.documentElement.clientWidth')) as number;
         let fits = true;
+        // 漏斗的面板整個在畫面裡，打開時整頁也不會左右捲
+        await clickOn(sid, TOGGLE);
+        const panelFits = (await evaluate(
+          cdp,
+          sid,
+          `(() => { const p = document.querySelector('${PANEL}').getBoundingClientRect(); const b = document.querySelector('${TOGGLE}').getBoundingClientRect(); const d = document.documentElement; return p.left >= 0 && p.right <= d.clientWidth && p.top >= b.bottom && d.scrollWidth <= d.clientWidth; })()`,
+        )) as boolean;
+        await clickOn(sid, TOGGLE);
         if (sid === page) {
           // 最右邊那張的資訊卡也要整張在畫面裡
           const last = (await evaluate(
@@ -752,11 +866,11 @@ async function main() {
             )) as boolean);
           if (w !== 1280) await shoot(sid, `planner-${w}`, false);
         }
-        narrowOk &&= extra <= 0 && fits;
-        narrow.push(`${name} ${w}px ${extra <= 0 && fits ? 'OK' : `超出 ${extra}、資訊卡 ${fits}`}`);
+        narrowOk &&= extra <= 0 && fits && panelFits;
+        narrow.push(`${name} ${w}px ${extra <= 0 && fits && panelFits ? 'OK' : `超出 ${extra}、資訊卡 ${fits}、篩選面板 ${panelFits}`}`);
       }
     }
-    record('視窗寬 1280～375 時整頁不會左右捲，資訊卡都在畫面裡', narrowOk, narrow.join('、'));
+    record('視窗寬 1280～375 時整頁不會左右捲，資訊卡與篩選面板都在畫面裡', narrowOk, narrow.join('、'));
 
     record(
       '頁面沒有拋錯、沒有 CSP 違規',

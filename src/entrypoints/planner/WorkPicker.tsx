@@ -5,7 +5,7 @@ import { NavLink } from '../../components/NavLink';
 import { BUTTON, CARD, FIELD, SEGMENT, SEGMENTS } from '../../components/ui';
 import { WorkFilterBar } from '../../components/WorkFilterBar';
 import { WorkImage } from '../../components/WorkImage';
-import { groupByBulkbuy, type Campaigns } from '../../lib/bulkbuy';
+import { bulkbuyLabel, bulkbuyText, groupByBulkbuy, type Campaigns } from '../../lib/bulkbuy';
 import { jstDate, localDate, localMonthDayTime } from '../../lib/dates';
 import { lowestState, saleClock, saleEnded } from '../../lib/deals';
 import { isWorkId } from '../../lib/ids';
@@ -222,6 +222,9 @@ function CoverGrid({ works, selected, full, nowMs, onAdd, onRemove }: GridProps)
               key={w.id}
               view={w.view}
               nowMs={saleClock(w.view.snapshot, nowMs)}
+              bulkbuyLabel={w.bulkbuy && bulkbuyLabel(w.bulkbuy)}
+              bulkbuyText={w.bulkbuy && bulkbuyText(w.bulkbuy)}
+              bulkbuySoon={w.bulkbuy?.upcoming !== undefined}
               on={on}
               blocked={!on && full}
               onToggle={onToggle}
@@ -245,6 +248,11 @@ interface CoverProps {
   view: WorkView;
   /** saleClock()：只用來判斷特價截止了沒有。 */
   nowMs: number;
+  /** 右下角的合購標示與螢幕閱讀器讀的完整內容（v0.44）。傳字串，內容沒變時封面（memo）不用重畫。 */
+  bulkbuyLabel: string | undefined;
+  bulkbuyText: string | undefined;
+  /** 還沒開始：標示用不同的顏色。 */
+  bulkbuySoon: boolean;
   on: boolean;
   /** 已經選滿：不能再選，但還是移得到、看得到資訊，所以不用 disabled。 */
   blocked: boolean;
@@ -254,7 +262,18 @@ interface CoverProps {
 }
 
 /** 一張封面就是一個核取方塊；名稱、價格、折扣與史低給螢幕閱讀器，畫面上由資訊卡顯示。 */
-const Cover = memo(function Cover({ view: v, nowMs, on, blocked, onToggle, onEnter, onLeave }: CoverProps) {
+const Cover = memo(function Cover({
+  view: v,
+  nowMs,
+  bulkbuyLabel,
+  bulkbuyText,
+  bulkbuySoon,
+  on,
+  blocked,
+  onToggle,
+  onEnter,
+  onLeave,
+}: CoverProps) {
   const s = v.snapshot;
   const onSale = s !== undefined && isOnSale(s, nowMs);
   return (
@@ -285,12 +304,14 @@ const Cover = memo(function Cover({ view: v, nowMs, on, blocked, onToggle, onEnt
               ，<LowestLine view={v} nowMs={nowMs} />
             </>
           )}
+          {bulkbuyText && `，${bulkbuyText}`}
         </span>
         <WorkImage
           url={v.imageUrl}
           className={`size-full object-contain ${blocked ? 'opacity-40' : ''}`}
           fallback={
-            <span className="flex size-full items-center justify-center p-1.5" aria-hidden="true">
+            // 有合購標示時名稱往上讓，才不會被蓋住
+            <span className={`flex size-full items-center justify-center p-1.5 ${bulkbuyLabel ? 'pb-7' : ''}`} aria-hidden="true">
               <span className="line-clamp-4 text-center text-xs break-all text-ink-soft">{v.title}</span>
             </span>
           }
@@ -303,6 +324,17 @@ const Cover = memo(function Cover({ view: v, nowMs, on, blocked, onToggle, onEnt
             <path d="m2.5 6.5 2.5 2.5 4.5-5.5" />
           </svg>
         </span>
+        {bulkbuyLabel && (
+          <span
+            className={`absolute right-1 bottom-1 rounded-md px-1.5 py-0.5 text-[0.6875rem] leading-4 font-medium ring-1 ${
+              bulkbuySoon ? 'bg-surface text-ink ring-line-strong' : 'bg-accent-solid text-white ring-white'
+            }`}
+            aria-hidden="true"
+            data-testid="cover-bulkbuy"
+          >
+            {bulkbuyLabel}
+          </span>
+        )}
       </label>
     </li>
   );
@@ -410,6 +442,7 @@ function WorkInfo({ work, nowMs }: { work: PickerWork; nowMs: number }) {
           </p>
         </>
       )}
+      {work.bulkbuy && <p className="mt-1">{bulkbuyText(work.bulkbuy)}</p>}
     </>
   );
 }

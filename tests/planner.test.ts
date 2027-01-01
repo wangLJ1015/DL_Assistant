@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCouponList } from '../src/lib/coupons/parse';
 import type { Coupon, CouponInput, PriceSnapshot } from '../src/lib/models';
 import { nextChangeAt, remainingUses, selectCoupons, unknownDiscountedCoupons } from '../src/lib/planner/candidates';
-import { MAX_PLAN_WORKS, optimize, type PlanRequest, type PlanResult } from '../src/lib/planner/optimize';
+import { bundlePrice, MAX_PLAN_WORKS, optimize, type PlanRequest, type PlanResult } from '../src/lib/planner/optimize';
 import { needsWorker } from '../src/lib/planner/run';
 
 const NOW = Date.parse('2026-12-25T03:00:00.000Z');
@@ -88,25 +88,39 @@ function oracleEligible(c: Coupon, s: PriceSnapshot, r: PlanRequest): boolean {
   return inRange && formatOk && priceOk && saleOk && !f.noReduction;
 }
 
+const floorDiv = (a: number, b: number, d: number) => Number((BigInt(a) * BigInt(b)) / BigInt(d));
+
+/** 合購：同一單達到件數就成立，用原價打折取代現價；券再從合購價折，合購的作品算打折中（§12.2 第 2 步）。 */
+function oraclePriced(group: PriceSnapshot[], r: PlanRequest): PriceSnapshot[] {
+  return group.map((s) => {
+    const b = r.bundles?.find((x) => x.workIds.includes(s.id));
+    if (!b || group.filter((x) => b.workIds.includes(x.id)).length < b.minItems) return s;
+    const { discountEnd: _end, discountEndStale: _stale, ...rest } = s;
+    return { ...rest, price: s.officialPrice - floorDiv(s.officialPrice, b.discountRate, 100), isDiscount: true };
+  });
+}
+
 /** 一單的值（省下金額, 點數, 保留分數, −1）。用 BigInt 做捨去，不和程式用同一種算法。 */
 function oracleOrder(c: Coupon | null, group: PriceSnapshot[], r: PlanRequest): Tuple {
-  const floorDiv = (a: number, b: number, d: number) => Number((BigInt(a) * BigInt(b)) / BigInt(d));
   const basePoints = (s: PriceSnapshot) => (r.usePoints ? floorDiv(s.price, s.pointRate, 100) : 0);
   const total = (list: PriceSnapshot[], f: (s: PriceSnapshot) => number) => list.map(f).reduce((a, b) => a + b, 0);
-  if (c === null) return [0, total(group, basePoints), 0, -1];
+  const now = oraclePriced(group, r);
+  const setOff = total(group, (s) => s.price) - total(now, (s) => s.price);
+  group = now;
+  if (c === null) return [setOff, total(group, basePoints), 0, -1];
   const inside = group.filter((s) => oracleEligible(c, s, r));
   const outside = group.filter((s) => !inside.includes(s));
   const base = total(inside, (s) => s.price);
   const limited = !c.multiUse || c.usage !== undefined;
   const reserve = limited ? -(Math.floor((Date.parse(c.expiresAt) - r.nowMs) / DAY) + 1) : 0;
-  if (inside.length < c.minItems || base < c.minSpend || base === 0) return [0, total(group, basePoints), reserve, -1];
+  if (inside.length < c.minItems || base < c.minSpend || base === 0) return [setOff, total(group, basePoints), reserve, -1];
   if (c.kind === 'rate') {
     const off = (s: PriceSnapshot) => floorDiv(s.price, c.value, 100);
     const pts = (s: PriceSnapshot) => (r.usePoints ? floorDiv(s.price - off(s), s.pointRate, 100) : 0);
-    return [total(inside, off), total(inside, pts) + total(outside, basePoints), reserve, -1];
+    return [setOff + total(inside, off), total(inside, pts) + total(outside, basePoints), reserve, -1];
   }
   const off = Math.min(c.value, base);
-  return [off, floorDiv(total(inside, basePoints), base - off, base) + total(outside, basePoints), reserve, -1];
+  return [setOff + off, floorDiv(total(inside, basePoints), base - off, base) + total(outside, basePoints), reserve, -1];
 }
 
 function* partitions<T>(items: T[]): Generator<T[][]> {
@@ -214,7 +228,11 @@ function verify(r: PlanRequest, p: PlanResult): Tuple {
     expect(o.subtotal).toBe(group.reduce((a, s) => a + s.price, 0));
     if (c) {
       expect(o.discount).toBeGreaterThan(0);
-      expect(o.discountedIds).toEqual(group.filter((s) => oracleEligible(c, s, r)).map((s) => s.id));
+      expect(o.discountedIds).toEqual(
+        oraclePriced(group, r)
+          .filter((s) => oracleEligible(c, s, r))
+          .map((s) => s.id),
+      );
       used.set(c.key, (used.get(c.key) ?? 0) + 1);
     }
     sum = add(sum, v);
@@ -334,6 +352,33 @@ describe('optimize matches brute force (§12.5)', () => {
     }
   });
 
+  /** 加上 1～2 個合購活動；特價有時比合購便宜，才會出現不該湊合購的情況。 */
+  const withBundles = (r: PlanRequest, seed: number): PlanRequest => {
+    const rand = rng(seed + 77);
+    const works = r.works.map((s) => ({ ...s, officialPrice: Math.floor(s.price * [1, 1.5, 2, 4][Math.floor(rand() * 4)]!) }));
+    const groups = [[], [], []] as string[][];
+    for (const s of works) groups[Math.floor(rand() * 2.4)]!.push(s.id);
+    const bundles = groups.slice(0, 2).map((workIds, i) => ({
+      key: `set${i}`,
+      minItems: 2 + Math.floor(rand() * 2),
+      discountRate: [35, 60, 70][Math.floor(rand() * 3)]!,
+      workIds,
+    }));
+    return { ...r, works, bundles };
+  };
+  it('400 random cases with campaigns, 2-6 works, 0-4 coupons (v0.44)', () => {
+    let active = 0;
+    for (let seed = 7001; seed <= 7400; seed++) {
+      const r = withBundles(randomCase(seed, 2 + (seed % 5), seed % 5, 2), seed);
+      compare(r, bruteForce, `seed ${seed}`);
+      if (optimize(r).orders.some((o) => o.bundled.length > 0)) active++;
+    }
+    expect(active).toBeGreaterThan(100);
+  });
+  it('60 random cases with campaigns and 7 works', () => {
+    for (let seed = 7501; seed <= 7560; seed++) compare(withBundles(randomCase(seed, 7, 3, 2), seed), bruteForceLarge, `seed ${seed}`);
+  });
+
   it('coupon order in the input does not change the plan', () => {
     for (let seed = 5001; seed <= 5040; seed++) {
       const r = randomCase(seed, 6, 5);
@@ -351,6 +396,69 @@ const plan = (works: PriceSnapshot[], coupons: Coupon[], over: Partial<PlanReque
   return p;
 };
 const usedKeys = (p: PlanResult) => p.orders.map((o) => o.couponKey);
+
+describe('bulk-buy campaigns (v0.44)', () => {
+  const set = (works: PriceSnapshot[], minItems: number, discountRate: number) => ({
+    key: 'set',
+    minItems,
+    discountRate,
+    workIds: works.map((s) => s.id),
+  });
+  const half = (official: number, price = official / 2) => work(price, { ...sale, officialPrice: official });
+  it('4 works at ¥440 (list price ¥880), 70% OFF for 4: ¥264 each; 3 works get nothing', () => {
+    const w = [half(880), half(880), half(880), half(880)];
+    const p = plan(w, [], { bundles: [set(w, 4, 70)] });
+    expect([p.subtotal, p.discount, p.orders.length]).toEqual([1760, 704, 1]);
+    expect(p.orders[0]!.bundled).toEqual(w.map((s) => ({ id: s.id, price: 264 })));
+    expect(plan(w.slice(0, 3), [], { bundles: [set(w.slice(0, 3), 4, 70)] }).discount).toBe(0);
+  });
+  it('the prices DLsite returned for real works (2027-01-01)', () => {
+    for (const [official, rate, price] of [
+      [880, 70, 264],
+      [110, 70, 33],
+      [990, 70, 297],
+      [1760, 60, 704],
+      [1210, 60, 484],
+      [2970, 60, 1188],
+      [2090, 60, 836],
+    ] as const)
+      expect(bundlePrice(work(official), { key: 'k', minItems: 2, discountRate: rate, workIds: [] })).toBe(price);
+  });
+  it('splits the orders when the campaign would cost more than the sale prices', () => {
+    const w = [half(1000, 200), half(1000, 200)];
+    const p = plan(w, [], { bundles: [set(w, 2, 60)] });
+    expect([p.none.discount, p.discount, p.orders.length]).toEqual([-400, 0, 2]);
+  });
+  it('matches a real DLsite cart: 4 works, 70% OFF set, then an 18% coupon (2027-01-01)', () => {
+    const w = [half(1980), half(2090), half(2200), half(1320)];
+    const bundles = [set(w, 4, 70)];
+    const without = plan(w, [], { bundles });
+    expect(without.orders[0]!.bundled.map((b) => b.price)).toEqual([594, 627, 660, 396]);
+    expect(without.subtotal - without.discount).toBe(2277);
+    const p = plan(w, [coupon('A', { value: 18 })], { bundles });
+    // 逐件捨去是 1,870（購物車 NT$380.80）；整筆捨去會是 1,868
+    expect([p.subtotal - p.discount, p.orders.length, p.single!.discount]).toEqual([1870, 1, p.discount]);
+  });
+  it('a coupon that excludes discounted works does not apply to works at the set price', () => {
+    const w = [work(1000), work(1000)];
+    const c = coupon('A', { value: 10, appliesToDiscounted: false });
+    const p = plan(w, [c], { bundles: [set(w, 2, 50)] });
+    expect([p.discount, usedKeys(p), p.single]).toEqual([1000, [null], null]);
+    // 券比合購划算時分開買，才不會湊成合購
+    expect(plan(w, [{ ...c, value: 30 }], { bundles: [set(w, 2, 20)] })).toMatchObject({ discount: 600, orders: [{}, {}] });
+  });
+  it('the spending threshold is checked against the set price', () => {
+    const w = [half(1000), half(1000)];
+    const c = coupon('A', { value: 10, minSpend: 700 });
+    expect(plan(w, [c], { bundles: [set(w, 2, 70)] }).discount).toBe(400);
+    expect(plan(w, [{ ...c, minSpend: 600 }], { bundles: [set(w, 2, 70)] }).discount).toBe(460);
+  });
+  it('a one-time rate coupon is not used twice when the campaign keeps the works apart', () => {
+    const w = [half(1000, 200), half(1000, 200)];
+    const p = plan(w, [coupon('A', { value: 50, multiUse: false })], { bundles: [set(w, 2, 50)] });
+    expect([p.discount, usedKeys(p).filter((k) => k === 'A').length]).toEqual([100, 1]);
+  });
+});
 
 describe('edge cases (§12.5)', () => {
   it('one reusable 30% coupon with 4 works gives 1 order, not 4', () => {

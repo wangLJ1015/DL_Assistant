@@ -131,9 +131,22 @@ export const bulkbuyCampaignSchema = z
         startsAt: isoSchema,
         /** 不含：這個時間起就結束了。 */
         endsAt: isoSchema,
+        /** 活動名稱（v0.44），已經用 cleanText() 清理。null：讀過，沒有可以用的名稱；沒有這個欄位：v0.43 以前存的，要補讀一次。 */
+        title: z.string().min(1).max(200).nullable().optional(),
       })
       .strict()
       .refine((o) => o.startsAt < o.endsAt)
+      .optional(),
+    /** DLsite 說活動不在進行中：`until` 之後再讀一次。還沒開始的有 `upcoming`，畫面註明什麼時候開始（v0.44）。 */
+    inactive: z
+      .object({
+        until: isoSchema,
+        upcoming: z
+          .object({ startsAt: isoSchema, endsAt: isoSchema.optional(), discountRate: z.number().int().min(1).max(99).optional() })
+          .strict()
+          .optional(),
+      })
+      .strict()
       .optional(),
     /** 最近一次請求的時間。 */
     checkedAt: isoSchema,
@@ -146,6 +159,7 @@ export const bulkbuyCampaignSchema = z
   })
   .strict();
 export type BulkbuyCampaign = z.infer<typeof bulkbuyCampaignSchema>;
+export type BulkbuyUpcoming = NonNullable<NonNullable<BulkbuyCampaign['inactive']>['upcoming']>;
 export type BulkbuyOffer = NonNullable<BulkbuyCampaign['offer']>;
 
 // ---- 持有的優惠券（§5.3、§5.4）----
