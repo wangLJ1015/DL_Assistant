@@ -61,7 +61,7 @@ DLsite 頁面上有廣告與追蹤腳本。它們不能直接呼叫 `chrome.runt
   - `setSettings {partial}` 只接受使用者可編輯的欄位：`checkIntervalHours`（1～24 的整數）、`dlwatcherEnabled`、`usePointPaymentMethod`、`treatUnknownDiscountedAsUsable`、`hideTitlesInNotifications`、`showBadge`、`theme`（`system`、`light`、`dark` 三選一，v0.35）、`rules`（5 個布林，也是 strict；v0.32 起只送要改的那幾條，background 合併進現有的設定）。`dlwatcherAutoPausedAt` 只由 background 與 `resumeDlwatcher` 改，`reservedCouponKeys` 只由 `setCouponReserved` 改。改 `checkIntervalHours` 時重建 alarm。
   - `setTarget {id, price?}`：`id` 必須在追蹤清單裡，`price` 用 `intIn(0, 1_000_000)`。
   - `setCouponReserved {key, reserved}`：`key` 必須是目前 `coupons` 裡的 key，長度 ≤ 300。
-  - `recheckAll`：重新查價全部沒有暫停的作品，照樣套用請求間隔與退避。10 分鐘內跑過一輪（含定時查價）時回 `'cooldown'`；其他原因同 `recheck`。
+  - `recheckAll`：重新查價全部沒有暫停的作品，照樣套用請求間隔與退避。10 分鐘內跑過一輪（含定時查價）時回 `'cooldown'`；退避中回 `'backoff'`，只排進佇列，不算用掉這 10 分鐘（v0.45）；其他原因同 `recheck`。
   - `recheck {ids}`：`ids` 都必須在追蹤清單裡，否則回 `{ ok: false, reason: 'notTracked' }`；有暫停中的作品回 `'paused'`。全部都在 10 分鐘冷卻內時回 `'cooldown'`；這次排不到（商品 API 在退避、這次喚醒的時間用完）時回 `'backoff'` 或 `'queued'`，作品留在佇列稍後自動查價，冷卻還回去（沒有送出請求就不算用掉）。
 - **回覆的形狀**（`badgeInfo`、`lookup` 的回覆在 `lib/messages.ts` 寫成 zod schema，和請求一樣用快照測試鎖住，單元測試也用它們檢查實際的回覆；`couponSyncResult.result` 是請求的一部分。`ShouldSyncReply` 也一樣，v0.21）：
   ```ts

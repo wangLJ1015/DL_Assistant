@@ -6,7 +6,7 @@ import { isWorkId } from './ids';
 import { adoptLookup, readLookupCache } from './lookup';
 import { MAX_TRACKED_ITEMS, WORK_RULES, type Settings, type TrackedItem } from './models';
 import type { SettingsPartial, WriteReply } from './messages';
-import { enqueueDlwatcher, kick, rescheduleCheck, requestChecks, startRun } from './queue';
+import { enqueueDlwatcher, isProductBackingOff, kick, rescheduleCheck, requestChecks, startRun } from './queue';
 import { claimRecheckInQueue, releaseRecheck, type CooldownClaim } from './recheck-cooldown';
 import { ruleStateKey, targetStateFor } from './rules';
 import {
@@ -189,9 +189,14 @@ export async function recheck(ids: readonly string[]): Promise<WriteReply> {
 
 /**
  * `recheckAll`（儀表板的「重新抓取」，v0.44）：馬上跑一輪查價，讀不到或還沒開始的合購活動也重讀。
- * 和定時查價共用 `lastRunAt`：10 分鐘內跑過就不再跑。
+ * 和定時查價共用 `lastRunAt`：10 分鐘內跑過就不再跑。退避中送不出請求，只排進佇列、不算用掉（v0.45）。
+ * 只等價格查完；合購活動在商品 API 的佇列清空後才讀，回覆時可能還沒讀完。
  */
 export async function recheckAll(): Promise<WriteReply> {
+  if (await isProductBackingOff()) {
+    await requestChecks([...(await readItems()).values()].filter((i) => !i.paused).map((i) => i.id));
+    return { ok: false, reason: 'backoff' };
+  }
   const claimed = await writeQueue(async () => {
     const last = await readLastRunAt();
     if (last && Math.abs(Date.now() - isoToMs(last)) < RECHECK_COOLDOWN_MS) return false;

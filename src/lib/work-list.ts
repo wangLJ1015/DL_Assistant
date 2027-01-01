@@ -26,7 +26,7 @@ export interface ListedWork {
   /** 特價的截止時間；沒有打折、截止時間不明或異常的沒有值。 */
   discountEnd: string | undefined;
   atLowest: boolean;
-  /** 目前的合購活動（v0.42）；沒有、還沒開始或已經結束的沒有值。 */
+  /** 目前的合購活動（v0.42）；還沒開始的帶著 `upcoming`；沒有活動或已經結束的沒有值。 */
   bulkbuy: Bulkbuy | undefined;
 }
 

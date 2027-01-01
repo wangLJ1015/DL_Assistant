@@ -454,6 +454,12 @@ async function recordDlwatcherResult(id: string, r: DlwatcherOutcome | { kind: '
 const isBackingOff = (q: SourceQueue, b: BackoffEntry) =>
   (b.failures > 0 || b.networkFailures !== undefined || b.pausedUntil !== undefined) && readyAt(q, b) > Date.now();
 
+/** 現在查價會不會因為退避而送不出去（「重新抓取」用，v0.45）。 */
+export async function isProductBackingOff(): Promise<boolean> {
+  const [queues, backoff] = await Promise.all([readQueues(), readBackoff()]);
+  return isBackingOff(queues.productInfo, backoff.productInfo);
+}
+
 async function stepBulkbuy(target: BulkbuyTarget): Promise<void> {
   // 等時段的途中臨時查詢失敗、進入退避：這次不送，runDrain 會重新判斷
   if (!(await acquireSlot('productInfo', timing.maxInlineWaitMs))) return;

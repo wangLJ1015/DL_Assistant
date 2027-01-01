@@ -397,6 +397,18 @@ describe('campaigns that have not started, and "重新抓取" (v0.44)', () => {
     expect(read()).toHaveLength(1);
     expect(sent('productInfo')).toHaveLength(2);
   });
+  it('recheckAll during a pause sends nothing and does not use up the 10 minutes (v0.45)', async () => {
+    await track(ids(2));
+    const pausedUntil = new Date(NOW + 6 * HOUR).toISOString();
+    await writeStore({ backoff: { productInfo: { failures: 0, pausedUntil }, dlwatcher: { failures: 0 } } });
+    for (let i = 0; i < 2; i++) expect(await recheckAll()).toEqual({ ok: false, reason: 'backoff' });
+    await whenIdle();
+    expect(sent('productInfo')).toEqual([]);
+    vi.setSystemTime(NOW + 6 * HOUR);
+    expect(await recheckAll()).toEqual({ ok: true });
+    await whenIdle();
+    expect(sent('productInfo')).toHaveLength(1);
+  });
   it('recheckAll says so when the product API cannot be reached', async () => {
     await track(ids(1));
     product = () => ({ ok: false, kind: 'http', status: 503 });

@@ -447,6 +447,14 @@ describe('bulk-buy campaigns (v0.44)', () => {
     // 券比合購划算時分開買，才不會湊成合購
     expect(plan(w, [{ ...c, value: 30 }], { bundles: [set(w, 2, 20)] })).toMatchObject({ discount: 600, orders: [{}, {}] });
   });
+  it('a campaign does not limit coupons it has nothing to do with (13 works, v0.45)', () => {
+    const w = Array.from({ length: 13 }, (_, i) => work(1000, { genres: [`g${i}`] }));
+    const once = { value: 20, multiUse: false, minSpend: 500 };
+    const list = Array.from({ length: 11 }, (_, i) => coupon(`c${i}`, { ...once, eligibility: genre(`g${i}`, `g${i + 1}`) }));
+    const bundles = [set(w.slice(11), 2, 1)];
+    expect(plan(w, list).discount).toBe(2400);
+    expect(plan(w, list, { bundles })).toMatchObject({ discount: 2418, notConsidered: [] });
+  });
   it('the spending threshold is checked against the set price', () => {
     const w = [half(1000), half(1000)];
     const c = coupon('A', { value: 10, minSpend: 700 });

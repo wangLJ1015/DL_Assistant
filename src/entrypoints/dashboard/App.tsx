@@ -309,7 +309,7 @@ export function App() {
         </h1>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <ThemeSwitch onError={(reason) => setError(describe(reason))} />
-          {data.items.length > 0 && <RefetchButton onError={showError} />}
+          {data.items.length > 0 && <RefetchButton empty={data.items.every((i) => i.paused)} onError={showError} />}
           <button type="button" className={BUTTON} onClick={() => goToPage(extPageUrl('planner'))}>
             購買試算
           </button>
@@ -418,8 +418,11 @@ export function App() {
   );
 }
 
-/** 「重新抓取」（v0.44）：全部追蹤中的作品重新查價，合購活動也重讀。查完之前按鈕不能再按。 */
-function RefetchButton({ onError }: { onError: (reason: string) => void }) {
+/**
+ * 「重新抓取」（v0.44）：全部追蹤中的作品重新查價，合購活動接著重讀。價格查完之前按鈕不能再按；
+ * 全部都暫停追蹤時（`empty`）沒有東西可以查。
+ */
+function RefetchButton({ empty, onError }: { empty: boolean; onError: (reason: string) => void }) {
   const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle');
   useEffect(() => {
     if (state !== 'done') return;
@@ -437,15 +440,15 @@ function RefetchButton({ onError }: { onError: (reason: string) => void }) {
       <button
         type="button"
         className={BUTTON}
-        disabled={state === 'busy'}
-        title="重新抓取全部作品的價格與合購活動"
+        disabled={empty || state === 'busy'}
+        title={empty ? '作品都暫停追蹤了，沒有要查的' : '重新抓取全部作品的價格與合購活動'}
         data-testid="refetch"
         onClick={() => void refetch()}
       >
-        {state === 'busy' ? '抓取中…' : state === 'done' ? '已更新' : '重新抓取'}
+        {state === 'busy' ? '抓取中…' : state === 'done' ? '價格已更新' : '重新抓取'}
       </button>
       <span role="status" className="sr-only">
-        {state === 'busy' ? '正在重新抓取' : state === 'done' ? '已更新價格與合購活動' : ''}
+        {state === 'busy' ? '正在重新抓取' : state === 'done' ? '價格已更新，合購活動接著讀取' : ''}
       </span>
     </>
   );

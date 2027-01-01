@@ -868,7 +868,7 @@ async function main() {
       await setLocal({ lastRunAt: at(-HOUR) });
       await clickOn(dash, REFETCH);
       const busyText = await text(dash, REFETCH);
-      await until(dash, `document.querySelector('${REFETCH}').textContent === '已更新'`, 'refetch done');
+      await until(dash, `document.querySelector('${REFETCH}').textContent === '價格已更新'`, 'refetch done');
       return busyText;
     };
     await clickOn(dash, '[data-clear-filter="bulkbuy"]'); // 前一段還選著活動，第 2 件不在表格上

@@ -618,7 +618,7 @@ function Warnings({
       )}
       {result.notConsidered.length > 0 && (
         <Notice testId="warn-truncated">
-          定額的一次性券較多，只考慮其中 {MAX_LIMITED} 次，可能不是最便宜的買法；沒有全部考慮的券在下面的清單裡有標示。
+          次數有限的券較多，只考慮其中 {MAX_LIMITED} 次，可能不是最便宜的買法；沒有全部考慮的券在下面的清單裡有標示。
         </Notice>
       )}
       {bundles.map((g) => (
@@ -702,7 +702,7 @@ function Coupons({ coupons, sync, plan, hasWorks, reservedKeys, onReserve }: Cou
     const dropped = result.notConsidered.includes(c.key);
     if (used.length > 0)
       return { text: `用在第 ${used.join('、')} 筆${dropped ? '（券較多，沒有考慮全部次數）' : ''}`, tone: 'font-bold text-good' };
-    if (dropped) return { text: '一次性券較多，沒有考慮（或沒有考慮全部次數）', tone: 'text-warn' };
+    if (dropped) return { text: '次數有限的券較多，沒有考慮（或沒有考慮全部次數）', tone: 'text-warn' };
     const useless = result.useless.find((u) => u.key === c.key);
     if (useless) return { text: USELESS_TEXT[useless.why], tone: 'text-ink-muted' };
     return { text: '這次不用比較划算，或省一樣多', tone: 'text-ink-muted' };

@@ -6,7 +6,7 @@ import { remainingUses } from './candidates';
 
 /** F15：一次最多試算幾件。 */
 export const MAX_PLAN_WORKS = 15;
-/** §12.2 第 6 步：件數達到這個值時，要一次一次展開的券（定額的一次性券）只留最有用的 MAX_LIMITED 次。 */
+/** §12.2 第 6 步：件數達到這個值時，要一次一次展開的券（次數有限，見 usableOrders）只留最有用的 MAX_LIMITED 次。 */
 export const TRUNCATE_FROM_WORKS = 13;
 export const MAX_LIMITED = 8;
 
@@ -119,6 +119,8 @@ class Bundles {
   readonly works: PriceSnapshot[];
   /** 有沒有任何一種分法會讓合購成立。 */
   readonly any: boolean;
+  /** 件數夠、有可能成立的活動裡，各有哪幾件（works 的位置）。 */
+  private readonly groups: number[][] = [];
 
   constructor(private readonly req: PlanRequest) {
     const size = 1 << req.works.length;
@@ -129,6 +131,7 @@ class Bundles {
       const members = req.works.flatMap((s, i) => (bundle.workIds.includes(s.id) ? [i] : []));
       if (members.length < bundle.minItems) continue;
       any = true;
+      this.groups.push(members);
       for (const i of members) this.works[i] = atBundlePrice(req.works[i]!, bundle);
       const all = members.reduce((m, i) => m | (1 << i), 0);
       for (let set = 1; set < size; set++) {
@@ -152,13 +155,21 @@ class Bundles {
   }
 
   /**
-   * 合併兩單會不會讓這張券變差：合購價比現價高、券不能用在合購的作品，或小計變少而達不到門檻（§12.2 第 1 步）。
+   * 把用同一張券的兩單合成一單，會不會變差（§12.2 第 1 步）。只有含適用作品的活動會影響這張券：
+   * 合購價比現價高、券不能用在合購的作品，或小計變少到可能達不到門檻（兩單合起來至少有 2 倍門檻，少掉的不超過 1 倍就沒關係）。
+   * 其他活動的作品可以留在原本那一單，不必跟著合併（v0.45）。
    */
   mayHurt(c: Coupon, eligible: readonly boolean[], eligibleAtBundle: readonly boolean[]): boolean {
-    return (
-      this.any &&
-      (c.minSpend > 0 || this.works.some((s, i) => s.price > this.req.works[i]!.price || (eligible[i]! && !eligibleAtBundle[i]!)))
-    );
+    let drop = 0;
+    for (const members of this.groups) {
+      if (!members.some((i) => eligible[i] || eligibleAtBundle[i])) continue;
+      for (const i of members) {
+        const off = this.req.works[i]!.price - this.works[i]!.price;
+        if (off < 0 || (eligible[i] && !eligibleAtBundle[i])) return true;
+        if (eligible[i]) drop += off;
+      }
+    }
+    return c.minSpend > 0 && drop > c.minSpend;
   }
 }
 
